@@ -1,0 +1,22 @@
+{
+  "biomes": [
+    {
+      "id": "rootSwamp",
+      "name": "根部沼澤",
+      "fromAltitude": 0,
+      "palette": {
+        "background": "#0f1b19",
+        "trunk": "#3b2f26",
+        "trunkShade": "#271f19",
+        "trunkHighlight": "#6b5844",
+        "bark": "#2e241d",
+        "branch": "#45372b",
+        "branchShade": "#2b221b",
+        "anchor": "#b7f5a0",
+        "swampWater": "#14302a",
+        "swampHighlight": "#4f8a73",
+        "mud": "#1c1812"
+      }
+    }
+  ]
+}

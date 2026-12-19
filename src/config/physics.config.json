@@ -1,0 +1,8 @@
+{
+  "loop": {
+    "fixedDt": 0.016666666666666666,
+    "maxFrameTime": 0.25,
+    "maxSubSteps": 8,
+    "timeScale": 1
+  }
+}

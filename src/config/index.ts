@@ -1,0 +1,57 @@
+/**
+ * Typed access to the JSON configs in this folder.
+ *
+ * The JSON files are the single source of truth for every tunable number and colour.
+ * `createConfig()` returns a deep, mutable copy so the DevPanel can tweak values at
+ * runtime without touching the imported modules; "Export config JSON" in the panel
+ * prints the tuned values so they can be pasted back into the files.
+ */
+import physicsJson from './physics.config.json';
+import worldJson from './world.config.json';
+import biomesJson from './biomes.config.json';
+import renderJson from './render.config.json';
+
+export type PhysicsConfig = typeof physicsJson;
+export type LoopConfig = PhysicsConfig['loop'];
+
+export type WorldConfig = typeof worldJson;
+export type TrunkConfig = WorldConfig['trunk'];
+export type BranchConfig = WorldConfig['branches'];
+export type GroundConfig = WorldConfig['ground'];
+export type CameraConfig = WorldConfig['camera'];
+
+export type BiomesConfig = typeof biomesJson;
+export type BiomeConfig = BiomesConfig['biomes'][number];
+export type BiomePalette = BiomeConfig['palette'];
+
+export type RenderConfig = typeof renderJson;
+
+export interface GameConfig {
+  physics: PhysicsConfig;
+  world: WorldConfig;
+  biomes: BiomesConfig;
+  render: RenderConfig;
+}
+
+/** Which JSON file each top-level GameConfig key comes from (used by "Export config JSON"). */
+export const CONFIG_FILES: Record<keyof GameConfig, string> = {
+  physics: 'src/config/physics.config.json',
+  world: 'src/config/world.config.json',
+  biomes: 'src/config/biomes.config.json',
+  render: 'src/config/render.config.json',
+};
+
+export function createConfig(): GameConfig {
+  return structuredClone({ physics: physicsJson, world: worldJson, biomes: biomesJson, render: renderJson });
+}
+
+/** Palette of the biome that contains `altitude` (the highest `fromAltitude` not above it). */
+export function biomeAt(biomes: BiomesConfig, altitude: number): BiomeConfig {
+  const sorted = [...biomes.biomes].sort((a, b) => a.fromAltitude - b.fromAltitude);
+  let current = sorted[0];
+  if (!current) throw new Error('biomes.config.json must define at least one biome');
+  for (const biome of sorted) {
+    if (biome.fromAltitude <= altitude) current = biome;
+  }
+  return current;
+}

@@ -1,0 +1,46 @@
+{
+  "seed": 1337,
+  "groundY": 0,
+  "trunk": {
+    "height": 6000,
+    "baseHalfWidth": 140,
+    "topHalfWidth": 36,
+    "rootFlare": 90,
+    "rootFlareHeight": 260,
+    "sampleSpacing": 40,
+    "swayAmplitude": 120,
+    "swayWavelength": 1800,
+    "wobbleAmplitude": 18,
+    "wobbleWavelength": 340
+  },
+  "branches": {
+    "startAltitude": 380,
+    "topMargin": 200,
+    "spacing": 210,
+    "spacingJitter": 0.35,
+    "sameSideChance": 0.3,
+    "minLength": 160,
+    "maxLength": 420,
+    "topLengthScale": 0.6,
+    "minAngleDeg": 8,
+    "maxAngleDeg": 32,
+    "curvature": 0.18,
+    "embedRatio": 0.6,
+    "baseThickness": 26,
+    "tipThickness": 6,
+    "segments": 8,
+    "minTipClearance": 48,
+    "midAnchorMinLength": 300,
+    "midAnchorT": 0.55
+  },
+  "ground": {
+    "halfWidth": 3200,
+    "depth": 700,
+    "mudDepthRatio": 0.45
+  },
+  "camera": {
+    "startAltitude": 260,
+    "zoom": 1,
+    "autoPanSpeed": 420
+  }
+}

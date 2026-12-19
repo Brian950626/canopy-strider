@@ -1,0 +1,35 @@
+{
+  "display": {
+    "resolutionCap": 2
+  },
+  "trunk": {
+    "shadeFrom": 0.3,
+    "shadeAlpha": 0.7,
+    "rimFrom": 0.72,
+    "rimAlpha": 0.85,
+    "highlightFrom": -0.82,
+    "highlightTo": -0.48,
+    "highlightAlpha": 0.35,
+    "barkStreakCount": 5,
+    "barkWidth": 3,
+    "barkAlpha": 0.55
+  },
+  "branch": {
+    "shadeAlpha": 0.75
+  },
+  "anchor": {
+    "radius": 6,
+    "ringRadius": 13,
+    "ringWidth": 2,
+    "alpha": 0.95,
+    "ringAlpha": 0.45
+  },
+  "ground": {
+    "surfaceWidth": 3,
+    "rippleCount": 26,
+    "rippleWidth": 2,
+    "rippleAlpha": 0.35,
+    "rippleMinLength": 40,
+    "rippleMaxLength": 180
+  }
+}
