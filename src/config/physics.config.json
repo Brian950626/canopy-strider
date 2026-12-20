@@ -4,5 +4,50 @@
     "maxFrameTime": 0.25,
     "maxSubSteps": 8,
     "timeScale": 1
+  },
+  "input": {
+    "bufferTime": 0.12
+  },
+  "player": {
+    "width": 26,
+    "height": 46,
+    "spawnX": -320,
+    "spawnAltitude": 0,
+    "gravity": 2600,
+    "fallGravityScale": 1.35,
+    "maxFallSpeed": 1500,
+    "runSpeed": 340,
+    "groundAccel": 3000,
+    "groundDecel": 3600,
+    "airAccel": 1600,
+    "airDecel": 500,
+    "jumpSpeed": 700,
+    "jumpCutMultiplier": 0.45,
+    "coyoteTime": 0.1,
+    "groundSnap": 12,
+    "dropThroughTime": 0.25
+  },
+  "swing": {
+    "tension": 1,
+    "stretchDamping": 1,
+    "substeps": 4,
+    "gravityScale": 1,
+    "pumpAccel": 900,
+    "reelSpeed": 280,
+    "minLength": 70,
+    "maxLength": 650,
+    "maxSpeed": 2000,
+    "drag": 0.05
+  },
+  "grapple": {
+    "maxRange": 600,
+    "aimAssistRadius": 160
+  },
+  "rope": {
+    "segments": 12,
+    "iterations": 20,
+    "damping": 0.98,
+    "gravityScale": 1,
+    "straightenFrom": 0.97
   }
 }

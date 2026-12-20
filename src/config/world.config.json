@@ -41,6 +41,8 @@
   "camera": {
     "startAltitude": 260,
     "zoom": 1,
-    "autoPanSpeed": 420
+    "autoPanSpeed": 420,
+    "followSharpness": 6,
+    "lookAhead": 140
   }
 }

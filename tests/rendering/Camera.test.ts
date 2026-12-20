@@ -3,8 +3,8 @@ import { Camera } from '../../src/rendering/Camera';
 
 const DT = 1 / 60;
 
-function makeCamera(start = 0, speed = 120) {
-  const settings = { autoPanSpeed: speed };
+function makeCamera(start = 0, speed = 120, followSharpness = 6, lookAhead = 100) {
+  const settings = { autoPanSpeed: speed, followSharpness, lookAhead };
   const camera = new Camera(settings, { min: 0, max: 1000 }, start);
   return { camera, settings };
 }
@@ -75,5 +75,56 @@ describe('Camera', () => {
     settings.autoPanSpeed = 600;
     camera.update(DT);
     expect(camera.altitude).toBeCloseTo(10, 9);
+  });
+});
+
+describe('Camera following a target', () => {
+  it('closes 1 - exp(-sharpness * dt) of the gap to its target each step', () => {
+    const { camera } = makeCamera(0, 0, 6, 0);
+    camera.setTarget(100, 200);
+    camera.update(DT);
+    const k = 1 - Math.exp(-6 * DT);
+    expect(camera.x).toBeCloseTo(100 * k, 9);
+    expect(camera.altitude).toBeCloseTo(200 * k, 9);
+  });
+
+  it('settles with the target lookAhead pixels below the screen centre', () => {
+    const { camera } = makeCamera(0, 0, 6, 100);
+    camera.setTarget(-50, 300);
+    for (let i = 0; i < 600; i++) camera.update(DT);
+    expect(camera.x).toBeCloseTo(-50, 3);
+    expect(camera.altitude).toBeCloseTo(400, 3);
+  });
+
+  it('keeps following inside its altitude bounds', () => {
+    const { camera } = makeCamera(0, 0, 6, 100);
+    camera.setTarget(0, 990);
+    for (let i = 0; i < 600; i++) camera.update(DT);
+    expect(camera.altitude).toBe(1000);
+  });
+
+  it('ignores its target while auto-panning', () => {
+    const { camera } = makeCamera(0, 120, 6, 0);
+    camera.autoPan = true;
+    camera.setTarget(500, 500);
+    camera.update(DT);
+    expect(camera.x).toBe(0);
+    expect(camera.altitude).toBeCloseTo(2, 9);
+  });
+
+  it('interpolates x for rendering', () => {
+    const { camera } = makeCamera(0, 0, 6, 0);
+    camera.setTarget(100, 0);
+    camera.update(DT);
+    expect(camera.renderX(0)).toBe(0);
+    expect(camera.renderX(1)).toBeCloseTo(camera.x, 12);
+    expect(camera.renderX(0.5)).toBeCloseTo(camera.x / 2, 12);
+  });
+
+  it('snaps to a position without interpolating', () => {
+    const { camera } = makeCamera(0);
+    camera.setPosition(250, 600);
+    expect(camera.renderX(0)).toBe(250);
+    expect(camera.renderAltitude(0)).toBe(600);
   });
 });

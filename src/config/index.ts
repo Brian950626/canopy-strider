@@ -13,6 +13,11 @@ import renderJson from './render.config.json';
 
 export type PhysicsConfig = typeof physicsJson;
 export type LoopConfig = PhysicsConfig['loop'];
+export type InputConfig = PhysicsConfig['input'];
+export type PlayerConfig = PhysicsConfig['player'];
+export type SwingConfig = PhysicsConfig['swing'];
+export type GrappleConfig = PhysicsConfig['grapple'];
+export type RopeConfig = PhysicsConfig['rope'];
 
 export type WorldConfig = typeof worldJson;
 export type TrunkConfig = WorldConfig['trunk'];

@@ -7,13 +7,10 @@
  * y-down convention; altitude = groundY - y.
  */
 import type { BranchConfig, TrunkConfig, WorldConfig } from '../config';
-import { DEG_TO_RAD, TAU, clamp, lerp } from '../core/MathUtils';
+import { DEG_TO_RAD, TAU, clamp, lerp, type Vec2 } from '../core/MathUtils';
 import { SeededRandom } from '../core/SeededRandom';
 
-export interface Vec2 {
-  x: number;
-  y: number;
-}
+export type { Vec2 };
 
 export interface TrunkSample {
   altitude: number;

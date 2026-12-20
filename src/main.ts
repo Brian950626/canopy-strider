@@ -1,13 +1,17 @@
 /**
- * Milestone 1 entry point: fixed-step GameLoop + procedural greatwood + DevPanel.
+ * Entry point: fixed-step GameLoop, procedural greatwood, the player and the DevPanel.
  * Wiring only; each system lives in its own module.
  */
 import { Application, Container } from 'pixi.js';
 import { biomeAt, createConfig } from './config';
-import { lerp } from './core/MathUtils';
+import { lerp, type Vec2 } from './core/MathUtils';
 import { GameLoop } from './core/GameLoop';
+import { InputManager } from './core/InputManager';
 import { DevPanel, type DebugState, type LoopStats } from './debug/DevPanel';
+import { PlayerEntity } from './entities/player/PlayerEntity';
+import { CollisionSystem } from './physics/CollisionSystem';
 import { Camera } from './rendering/Camera';
+import { PlayerRenderer } from './rendering/PlayerRenderer';
 import { TreeRenderer } from './rendering/TreeRenderer';
 import { generateTree, type TreeData } from './world/TreeGenerator';
 
@@ -32,15 +36,29 @@ async function bootstrap(): Promise<void> {
   const world = new Container({ label: 'world' });
   app.stage.addChild(world);
   const treeRenderer = new TreeRenderer(config.render);
-  world.addChild(treeRenderer.view);
+  const playerRenderer = new PlayerRenderer(config.render, config.physics);
+  world.addChild(treeRenderer.view, playerRenderer.view);
 
   let tree: TreeData = generateTree(config.world);
+  const collision = new CollisionSystem(tree, config.world.ground);
   const camera = new Camera(config.world.camera, { min: 0, max: tree.height }, config.world.camera.startAltitude);
+  const input = new InputManager(config.physics.input);
+  input.attach(window, app.canvas);
+  const player = new PlayerEntity(config.physics, collision, tree.anchors);
+
+  const altitudeOf = (y: number) => tree.groundY - y;
+  const spawnPlayer = () => {
+    const p = config.physics.player;
+    player.spawn(p.spawnX, tree.groundY - p.spawnAltitude);
+    camera.setPosition(player.body.pos.x, altitudeOf(player.body.pos.y) + config.world.camera.lookAhead);
+  };
+  spawnPlayer();
 
   const debug: DebugState = {
     interpolation: true,
     showAnchors: true,
     autoPan: false,
+    cameraFollow: true,
     jumpAltitude: camera.altitude,
   };
   const stats: LoopStats = {
@@ -53,11 +71,17 @@ async function bootstrap(): Promise<void> {
     cameraAltitude: camera.altitude,
     branches: 0,
     anchors: 0,
+    playerState: player.state,
+    playerSpeed: 0,
+    playerAltitude: 0,
+    ropeLength: 0,
   };
 
   const redraw = () => {
     const palette = biomeAt(config.biomes, 0).palette;
     treeRenderer.draw(tree, palette, config.world.ground);
+    playerRenderer.rebuild();
+    collision.rebuild(tree, config.world.ground);
     app.renderer.background.color = palette.background;
     stats.branches = tree.branches.length;
     stats.anchors = tree.anchors.length;
@@ -66,6 +90,7 @@ async function bootstrap(): Promise<void> {
     tree = generateTree(config.world);
     camera.setBounds({ min: 0, max: tree.height });
     redraw();
+    player.setWorld(collision, tree.anchors);
   };
   const applyResolution = () => {
     const resolution = Math.min(window.devicePixelRatio || 1, config.render.display.resolutionCap);
@@ -73,13 +98,32 @@ async function bootstrap(): Promise<void> {
   };
   redraw();
 
+  // Cursor in world space, from the camera state the physics step sees.
+  const aim: Vec2 = { x: 0, y: 0 };
+  const updateAim = () => {
+    const zoom = config.world.camera.zoom;
+    aim.x = camera.x + (input.pointer.x - app.screen.width / 2) / zoom;
+    aim.y = tree.groundY - camera.altitude + (input.pointer.y - app.screen.height / 2) / zoom;
+  };
+
   const loop = new GameLoop(config.physics.loop, {
-    update: (dt) => camera.update(dt),
+    update: (dt) => {
+      input.beginStep(dt);
+      updateAim();
+      player.update(dt, input, aim);
+      if (debug.cameraFollow) camera.setTarget(player.body.pos.x, altitudeOf(player.body.pos.y));
+      else camera.clearTarget();
+      camera.update(dt);
+    },
     render: (alpha) => {
       const zoom = config.world.camera.zoom;
-      const altitude = camera.renderAltitude(debug.interpolation ? alpha : 1);
+      const a = debug.interpolation ? alpha : 1;
       world.scale.set(zoom);
-      world.position.set(app.screen.width / 2, app.screen.height / 2 - (tree.groundY - altitude) * zoom);
+      world.position.set(
+        app.screen.width / 2 - camera.renderX(a) * zoom,
+        app.screen.height / 2 - (tree.groundY - camera.renderAltitude(a)) * zoom,
+      );
+      playerRenderer.render(player, a, performance.now() / 1000);
     },
   });
   // The ticker has been running since app.init(); its first frame spans init and the first draw.
@@ -95,6 +139,8 @@ async function bootstrap(): Promise<void> {
     onJumpAltitude: (altitude) => camera.setAltitude(altitude),
     onAutoPanChanged: (enabled) => (camera.autoPan = enabled),
     onShowAnchorsChanged: (visible) => (treeRenderer.showAnchors = visible),
+    onRespawn: spawnPlayer,
+    onPlayerLookChanged: () => (visualsDirty = true),
   });
 
   app.ticker.add((ticker) => {
@@ -112,7 +158,14 @@ async function bootstrap(): Promise<void> {
     stats.droppedMs += report.droppedTime * 1000;
     stats.totalSteps = loop.totalSteps;
     stats.cameraAltitude = camera.altitude;
+    stats.playerState = player.state;
+    stats.playerSpeed = Math.hypot(player.body.vel.x, player.body.vel.y);
+    stats.playerAltitude = altitudeOf(player.feetY);
+    stats.ropeLength = player.anchor ? player.ropeLength : 0;
   });
+
+  // Dev-only handle for automated browser checks (Playwright, Antigravity); not in production builds.
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config } });
 
   // Coming back to a hidden tab should not replay or drop a burst of steps.
   document.addEventListener('visibilitychange', () => {

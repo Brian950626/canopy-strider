@@ -12,6 +12,7 @@ export interface DebugState {
   interpolation: boolean;
   showAnchors: boolean;
   autoPan: boolean;
+  cameraFollow: boolean;
   jumpAltitude: number;
 }
 
@@ -26,6 +27,10 @@ export interface LoopStats {
   cameraAltitude: number;
   branches: number;
   anchors: number;
+  playerState: string;
+  playerSpeed: number;
+  playerAltitude: number;
+  ropeLength: number;
 }
 
 export interface DevPanelHooks {
@@ -38,6 +43,10 @@ export interface DevPanelHooks {
   onJumpAltitude(altitude: number): void;
   onAutoPanChanged(enabled: boolean): void;
   onShowAnchorsChanged(visible: boolean): void;
+  /** Put the player back at its spawn point. */
+  onRespawn(): void;
+  /** Player size or colours changed: rebuild its drawing. */
+  onPlayerLookChanged(): void;
 }
 
 type Range = readonly [min: number, max: number, step?: number];
@@ -86,6 +95,57 @@ const GROUND_RANGES: Record<string, Range> = {
   mudDepthRatio: [0, 1, 0.01],
 };
 
+const PLAYER_RANGES: Record<string, Range> = {
+  width: [8, 80, 1],
+  height: [16, 120, 1],
+  spawnX: [-3000, 3000, 10],
+  spawnAltitude: [0, MAX_ALTITUDE, 10],
+  gravity: [200, 8000, 10],
+  fallGravityScale: [0.5, 3, 0.05],
+  maxFallSpeed: [200, 4000, 10],
+  runSpeed: [50, 1200, 5],
+  groundAccel: [100, 20000, 50],
+  groundDecel: [100, 20000, 50],
+  airAccel: [0, 10000, 50],
+  airDecel: [0, 10000, 50],
+  jumpSpeed: [100, 2500, 10],
+  jumpCutMultiplier: [0, 1, 0.01],
+  coyoteTime: [0, 0.5, 0.005],
+  groundSnap: [0, 40, 1],
+  dropThroughTime: [0, 1, 0.01],
+};
+
+const INPUT_RANGES: Record<string, Range> = { bufferTime: [0, 0.5, 0.005] };
+
+const SWING_RANGES: Record<string, Range> = {
+  tension: [0.01, 1, 0.01],
+  stretchDamping: [0, 3, 0.05],
+  substeps: [1, 16, 1],
+  gravityScale: [0, 3, 0.05],
+  pumpAccel: [0, 5000, 10],
+  reelSpeed: [0, 1500, 10],
+  minLength: [10, 600, 5],
+  maxLength: [50, 2000, 10],
+  maxSpeed: [200, 6000, 50],
+  drag: [0, 3, 0.01],
+};
+
+const GRAPPLE_RANGES: Record<string, Range> = {
+  maxRange: [50, 2000, 10],
+  aimAssistRadius: [0, 600, 5],
+};
+
+const ROPE_RANGES: Record<string, Range> = {
+  segments: [1, 64, 1],
+  iterations: [1, 100, 1],
+  damping: [0.5, 1, 0.005],
+  gravityScale: [0, 3, 0.05],
+  straightenFrom: [0.5, 1, 0.005],
+};
+
+/** The two values tuned most while playing; shown first and not repeated in their folders. */
+const FEEL_KEYS = { swing: 'tension', player: 'coyoteTime' } as const;
+
 const ALPHA: Range = [0, 1, 0.01];
 const BAND: Range = [-1, 1, 0.01];
 
@@ -105,6 +165,26 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     barkAlpha: ALPHA,
   },
   branch: { shadeAlpha: ALPHA },
+  player: {
+    headRadius: [2, 30, 0.5],
+    cornerRadius: [0, 30, 0.5],
+    scarfLength: [0, 80, 1],
+    scarfWidth: [0, 20, 0.5],
+    scarfFlutterSpeed: [0, 40, 0.5],
+    scarfFlutterAmount: [0, 1, 0.01],
+    scarfTrailSpeed: [0, 600, 5],
+  },
+  rope: {
+    width: [0.5, 12, 0.5],
+    shadeWidth: [0, 16, 0.5],
+    alpha: ALPHA,
+  },
+  aim: {
+    radius: [2, 60, 0.5],
+    width: [0, 10, 0.5],
+    alpha: ALPHA,
+    rangeAlpha: ALPHA,
+  },
   anchor: {
     radius: [1, 30, 0.5],
     ringRadius: [1, 60, 0.5],
@@ -135,8 +215,11 @@ export class DevPanel {
     this.setHidden(!DevPanel.requestedByUrl());
 
     this.buildStats();
+    this.buildFeel();
     this.buildLoop();
     this.buildCamera();
+    this.buildPlayer();
+    this.buildSwing();
     this.buildTree();
     this.buildPalette();
     this.buildRenderStyle();
@@ -189,6 +272,41 @@ export class DevPanel {
     f.addBinding(this.stats, 'cameraAltitude', { ...ro, label: 'camera alt', format: (v: number) => v.toFixed(0) });
     f.addBinding(this.stats, 'branches', { ...ro, format: (v: number) => v.toFixed(0) });
     f.addBinding(this.stats, 'anchors', { ...ro, format: (v: number) => v.toFixed(0) });
+    f.addBinding(this.stats, 'playerState', { ...ro, label: 'player state' });
+    f.addBinding(this.stats, 'playerSpeed', { ...ro, label: 'speed px/s', format: (v: number) => v.toFixed(0) });
+    f.addBinding(this.stats, 'playerAltitude', { ...ro, label: 'player alt', format: (v: number) => v.toFixed(0) });
+    f.addBinding(this.stats, 'ropeLength', { ...ro, label: 'vine length', format: (v: number) => v.toFixed(0) });
+  }
+
+  /** The values asked for most while tuning the swing, at the top of the panel. */
+  private buildFeel(): void {
+    const { swing, player } = this.config.physics;
+    const f = this.pane.addFolder({ title: 'Feel · physics.config' });
+    f.addBinding(swing, FEEL_KEYS.swing, { label: '擺盪張力 tension', ...rangeParams(SWING_RANGES[FEEL_KEYS.swing]) });
+    f.addBinding(player, FEEL_KEYS.player, {
+      label: '土狼時間 coyote',
+      ...rangeParams(PLAYER_RANGES[FEEL_KEYS.player]),
+      format: (v: number) => `${(v * 1000).toFixed(0)} ms`,
+    });
+  }
+
+  private buildPlayer(): void {
+    const { player, input } = this.config.physics;
+    const f = this.pane.addFolder({ title: 'Player · physics.config', expanded: false });
+    f.addButton({ title: 'Respawn' }).on('click', () => this.hooks.onRespawn());
+    const onPlayer = (key: string) => {
+      if (key === 'width' || key === 'height') this.hooks.onPlayerLookChanged();
+    };
+    bindValues(f, player, PLAYER_RANGES, onPlayer, [FEEL_KEYS.player]);
+    bindValues(f.addFolder({ title: 'input', expanded: false }), input, INPUT_RANGES, noop);
+  }
+
+  private buildSwing(): void {
+    const { swing, grapple, rope } = this.config.physics;
+    const f = this.pane.addFolder({ title: 'Swing · physics.config', expanded: false });
+    bindValues(f, swing, SWING_RANGES, noop, [FEEL_KEYS.swing]);
+    bindValues(f.addFolder({ title: 'grapple', expanded: false }), grapple, GRAPPLE_RANGES, noop);
+    bindValues(f.addFolder({ title: 'rope (vine)', expanded: false }), rope, ROPE_RANGES, noop);
   }
 
   private buildLoop(): void {
@@ -205,6 +323,9 @@ export class DevPanel {
     const cam = this.config.world.camera;
     const f = this.pane.addFolder({ title: 'Camera · world.config' });
     f.addBinding(this.debug, 'interpolation');
+    f.addBinding(this.debug, 'cameraFollow', { label: 'follow player' });
+    f.addBinding(cam, 'followSharpness', { label: 'follow sharp', min: 0, max: 30, step: 0.1 });
+    f.addBinding(cam, 'lookAhead', { label: 'look ahead', min: -600, max: 600, step: 10 });
     f.addBinding(this.debug, 'autoPan', { label: 'auto pan' }).on('change', (ev) => this.hooks.onAutoPanChanged(ev.value));
     f.addBinding(cam, 'autoPanSpeed', { label: 'pan speed', min: 0, max: 3000, step: 10 });
     f.addBinding(cam, 'zoom', { min: 0.05, max: 2, step: 0.01 });
@@ -231,11 +352,11 @@ export class DevPanel {
       this.hooks.onShowAnchorsChanged(ev.value),
     );
 
-    bindNumbers(f.addFolder({ title: 'trunk', expanded: false }), world.trunk, TRUNK_RANGES, onWorld);
-    bindNumbers(f.addFolder({ title: 'branches', expanded: false }), world.branches, BRANCH_RANGES, onWorld);
+    bindValues(f.addFolder({ title: 'trunk', expanded: false }), world.trunk, TRUNK_RANGES, onWorld);
+    bindValues(f.addFolder({ title: 'branches', expanded: false }), world.branches, BRANCH_RANGES, onWorld);
     // The swamp is drawn, not generated: a redraw is enough.
     const onVisuals = () => this.hooks.onVisualsChanged();
-    bindNumbers(f.addFolder({ title: 'ground', expanded: false }), world.ground, GROUND_RANGES, onVisuals);
+    bindValues(f.addFolder({ title: 'ground', expanded: false }), world.ground, GROUND_RANGES, onVisuals);
   }
 
   private buildPalette(): void {
@@ -254,7 +375,7 @@ export class DevPanel {
     for (const [section, values] of Object.entries(this.config.render)) {
       const onChange =
         section === 'display' ? () => this.hooks.onDisplayChanged() : () => this.hooks.onVisualsChanged();
-      bindNumbers(f.addFolder({ title: section, expanded: false }), values, RENDER_RANGES[section] ?? {}, onChange);
+      bindValues(f.addFolder({ title: section, expanded: false }), values, RENDER_RANGES[section] ?? {}, onChange);
     }
   }
 
@@ -273,13 +394,32 @@ export class DevPanel {
   }
 }
 
-/** Bind every numeric field of `obj` as a bounded slider; warns when a new config field has no range yet. */
-function bindNumbers(folder: FolderApi, obj: NumberRecord, ranges: Record<string, Range>, onChange: () => void): void {
+/**
+ * Bind every numeric field of `obj` as a bounded slider and every '#rrggbb' field as a
+ * colour picker, skipping `skip`; warns when a new numeric field has no range yet.
+ */
+function bindValues(
+  folder: FolderApi,
+  obj: NumberRecord,
+  ranges: Record<string, Range>,
+  onChange: (key: string) => void,
+  skip: readonly string[] = [],
+): void {
   for (const [key, value] of Object.entries(obj)) {
+    if (skip.includes(key)) continue;
+    if (typeof value === 'string' && value.startsWith('#')) {
+      folder.addBinding(obj, key).on('change', () => onChange(key));
+      continue;
+    }
     if (typeof value !== 'number') continue;
     const range = ranges[key];
     if (!range) console.warn(`[DevPanel] no slider range for "${key}"; add one in DevPanel.ts`);
-    const params = range ? { min: range[0], max: range[1], step: range[2] } : {};
-    folder.addBinding(obj, key, params).on('change', onChange);
+    folder.addBinding(obj, key, rangeParams(range)).on('change', () => onChange(key));
   }
 }
+
+function rangeParams(range: Range | undefined): { min?: number; max?: number; step?: number } {
+  return range ? { min: range[0], max: range[1], step: range[2] } : {};
+}
+
+function noop(): void {}

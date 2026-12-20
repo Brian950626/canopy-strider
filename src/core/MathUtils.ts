@@ -1,3 +1,9 @@
+/** World-space point or vector in pixels (y points down, as in Pixi). */
+export interface Vec2 {
+  x: number;
+  y: number;
+}
+
 export const TAU = Math.PI * 2;
 export const DEG_TO_RAD = Math.PI / 180;
 

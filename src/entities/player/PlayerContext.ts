@@ -1,0 +1,51 @@
+/**
+ * Everything a player state may read or change during one fixed step.
+ *
+ * PlayerEntity owns one context and hands it to the state machine; the states are
+ * stateless objects, so all mutable player data lives here and is easy to inspect.
+ */
+import type { PhysicsConfig } from '../../config';
+import type { InputReader } from '../../core/InputManager';
+import type { Vec2 } from '../../core/MathUtils';
+import type { CollisionSystem } from '../../physics/CollisionSystem';
+import type { VerletRope } from '../../physics/VerletRope';
+import type { AnchorPoint } from './Grapple';
+
+export type PlayerSettings = Pick<PhysicsConfig, 'player' | 'swing' | 'grapple' | 'rope'>;
+
+export interface PlayerBody {
+  /** Centre of the body (also where the vine attaches). */
+  pos: Vec2;
+  vel: Vec2;
+  /** `pos` at the start of the current step, for render interpolation. */
+  prevPos: Vec2;
+  /** Surface under the feet (branch id or GROUND_ID), or null in the air. */
+  supportId: number | null;
+  facing: -1 | 1;
+}
+
+export interface PlayerContext {
+  readonly body: PlayerBody;
+  readonly settings: PlayerSettings;
+  world: CollisionSystem;
+  anchors: readonly AnchorPoint[];
+  input: InputReader;
+  /** Cursor in world space this step. */
+  readonly aim: Vec2;
+  /** Anchor the grapple would hook right now, or null. */
+  aimTarget: AnchorPoint | null;
+
+  /** Hooked anchor while swinging. */
+  anchor: AnchorPoint | null;
+  /** Current rest length of the vine. */
+  ropeLength: number;
+  readonly rope: VerletRope;
+
+  /** Seconds left to jump after walking off a ledge. */
+  coyoteTimer: number;
+  /** True from a jump until the player lets go of jump or starts falling. */
+  canCutJump: boolean;
+  /** Branch being dropped through, ignored by landing until the timer runs out. */
+  dropThroughId: number | null;
+  dropThroughTimer: number;
+}
