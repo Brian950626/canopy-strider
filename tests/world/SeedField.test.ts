@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { createConfig } from '../../src/config';
+import { createConfig, type ArchetypeId } from '../../src/config';
 import { placeSeeds, SeedField, summitAltitude } from '../../src/world/SeedField';
 import { generateTree, trunkAt, type Branch, type TreeData } from '../../src/world/TreeGenerator';
 
-function setup(seed = 1337) {
+const ARCHETYPES = Object.keys(createConfig().world.archetypes) as ArchetypeId[];
+
+function setup(seed = 1337, archetype: ArchetypeId = 'banyan') {
   const config = createConfig();
+  config.world.archetype = archetype;
   const tree = generateTree({ ...config.world, seed });
   const settings = config.abilities.seeds;
   return { config, tree, settings, spots: placeSeeds(tree, settings, summitAltitude(tree, config.world.summit), seed, config.world.ground.halfWidth) };
@@ -25,18 +28,18 @@ function topAt(branch: Branch, x: number): number | null {
 
 const altitudeOf = (tree: TreeData, y: number) => tree.groundY - y;
 
-describe('placeSeeds', () => {
+describe.each(ARCHETYPES)('placeSeeds (%s)', (archetype) => {
   it('places the configured number of seeds, the same for the same seed', () => {
-    const a = setup(1337);
-    const b = setup(1337);
+    const a = setup(1337, archetype);
+    const b = setup(1337, archetype);
     expect(a.spots).toHaveLength(a.settings.count);
     expect(a.spots).toEqual(b.spots);
-    expect(setup(42).spots).not.toEqual(a.spots);
+    expect(setup(42, archetype).spots).not.toEqual(a.spots);
   });
 
   it('spreads them over the whole climb with no long empty stretch', () => {
     for (const seed of [1337, 42, 7, 2026]) {
-      const { tree, settings, spots, config } = setup(seed);
+      const { tree, settings, spots, config } = setup(seed, archetype);
       const top = summitAltitude(tree, config.world.summit);
       const slice = (top - settings.minAltitude) / settings.count;
       const marks = [settings.minAltitude, ...spots.map((s) => s.altitude).sort((a, b) => a - b), top];
@@ -45,7 +48,7 @@ describe('placeSeeds', () => {
   });
 
   it('floats perch seeds out of reach while standing but within a jump of a branch top', () => {
-    const { tree, settings, spots, config } = setup();
+    const { tree, settings, spots, config } = setup(1337, archetype);
     const p = config.physics.player;
     const jump = (p.jumpSpeed * p.jumpSpeed) / (2 * p.gravity);
     const perches = spots.filter((s) => s.kind === 'perch');
@@ -62,7 +65,7 @@ describe('placeSeeds', () => {
 
   it('never floats a perch seed over the trunk, where there is nothing to stand on', () => {
     for (const seed of [1337, 42, 7, 2026, 99, 31337]) {
-      const { tree, spots, settings } = setup(seed);
+      const { tree, spots, settings } = setup(seed, archetype);
       expect(settings.trunkClearance).toBeGreaterThanOrEqual(settings.pickupRadius);
       for (const s of spots.filter((x) => x.kind === 'perch')) {
         const branch = tree.branches.find((b) => b.id === s.branchId)!;
@@ -73,7 +76,7 @@ describe('placeSeeds', () => {
   });
 
   it('puts air seeds out beyond a branch tip and never above it', () => {
-    const { tree, spots, settings } = setup();
+    const { tree, spots, settings } = setup(1337, archetype);
     const airs = spots.filter((s) => s.kind === 'air');
     expect(airs.length).toBeGreaterThan(0);
     for (const s of airs) {
@@ -88,10 +91,10 @@ describe('placeSeeds', () => {
   });
 });
 
-describe('placeSeeds near the summit and at slider extremes', () => {
+describe.each(ARCHETYPES)('placeSeeds below the summit (%s)', (archetype) => {
   it('keeps every seed collectable before the climb ends at the summit', () => {
     for (const seed of [1337, 42, 7, 2026, 99, 31337]) {
-      const { tree, spots, config } = setup(seed);
+      const { tree, spots, config } = setup(seed, archetype);
       const summit = summitAltitude(tree, config.world.summit);
       const p = config.physics.player;
       const jump = (p.jumpSpeed * p.jumpSpeed) / (2 * p.gravity);
@@ -104,7 +107,9 @@ describe('placeSeeds near the summit and at slider extremes', () => {
       }
     }
   });
+});
 
+describe('placeSeeds near the summit and at slider extremes', () => {
   it('measures trunk clearance at the height the player stands, not where the branch starts', () => {
     for (const seed of [1337, 42, 7, 2026, 99, 31337]) {
       const { tree, spots, settings } = setup(seed);

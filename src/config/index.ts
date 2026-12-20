@@ -31,8 +31,12 @@ export type FeelConfig = AbilitiesConfig['feel'];
 export type EnergyBarConfig = AbilitiesConfig['energyBar'];
 
 export type WorldConfig = typeof worldJson;
-export type TrunkConfig = WorldConfig['trunk'];
-export type BranchConfig = WorldConfig['branches'];
+/** Tree archetypes (world.config.json `archetypes`); all share the same keys. */
+export type ArchetypeId = keyof WorldConfig['archetypes'];
+export type ArchetypeConfig = WorldConfig['archetypes'][ArchetypeId];
+export type TrunkConfig = ArchetypeConfig['trunk'];
+export type BranchConfig = ArchetypeConfig['branches'];
+export type DecorConfig = ArchetypeConfig['decor'];
 export type GroundConfig = WorldConfig['ground'];
 export type CameraConfig = WorldConfig['camera'];
 

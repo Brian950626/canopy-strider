@@ -6,6 +6,7 @@
  */
 import { Pane, type FolderApi } from 'tweakpane';
 import { CONFIG_FILES, type GameConfig } from '../config';
+import { archetypeOf } from '../world/TreeGenerator';
 
 /** Debug-only switches that are not part of the game config. */
 export interface DebugState {
@@ -98,8 +99,8 @@ const TRUNK_RANGES: Record<string, Range> = {
   rootFlare: [0, 300, 1],
   rootFlareHeight: [10, 1000, 1],
   sampleSpacing: [5, 200, 1],
-  swayAmplitude: [0, 400, 1],
-  swayWavelength: [200, 6000, 10],
+  swayAmplitude: [0, 600, 1],
+  swayWavelength: [200, MAX_ALTITUDE, 10],
   wobbleAmplitude: [0, 100, 1],
   wobbleWavelength: [50, 2000, 10],
 };
@@ -107,11 +108,15 @@ const TRUNK_RANGES: Record<string, Range> = {
 const BRANCH_RANGES: Record<string, Range> = {
   startAltitude: [0, 3000, 10],
   topMargin: [0, 2000, 10],
-  spacing: [40, 1000, 5],
+  spacing: [40, 1500, 5], // per side
   spacingJitter: [0, 0.95, 0.01],
-  sameSideChance: [0, 1, 0.01],
-  minLength: [20, 1000, 5],
-  maxLength: [20, 1000, 5],
+  sideOffset: [0, 1, 0.01], // 0.5: the right side sits half a slot up, so equal sides alternate
+  leftSpacingScale: [0.2, 3, 0.01],
+  rightSpacingScale: [0.2, 3, 0.01],
+  minLength: [20, 1200, 5],
+  maxLength: [20, 1200, 5],
+  leftLengthScale: [0.2, 3, 0.01],
+  rightLengthScale: [0.2, 3, 0.01],
   topLengthScale: [0.1, 2, 0.01],
   minAngleDeg: [-30, 80, 1],
   maxAngleDeg: [-30, 80, 1],
@@ -121,8 +126,32 @@ const BRANCH_RANGES: Record<string, Range> = {
   tipThickness: [1, 40, 1],
   segments: [1, 24, 1],
   minTipClearance: [0, 300, 1],
-  midAnchorMinLength: [0, 1000, 5],
+  midAnchorMinLength: [0, 2000, 5], // longer than any branch = no mid anchors
   midAnchorT: [0.1, 0.9, 0.01],
+  anchorReach: [0, 600, 5], // tip anchor this far past the tip (spiral fir)
+};
+
+/** Archetype decoration (0 turns a feature off). */
+const DECOR_RANGES: Record<string, Range> = {
+  rootsPerBranch: [0, 12, 1],
+  rootMinBranchLength: [0, 1500, 10],
+  rootMinLength: [0, 800, 5],
+  rootMaxLength: [0, 800, 5],
+  canopyMinBranchLength: [0, 1500, 10],
+  canopyRadius: [0, 1, 0.01],
+  canopyLift: [0, 1, 0.01],
+  canopyBackScale: [0.5, 3, 0.01],
+  tierSpacing: [0, 1500, 10],
+  tierHeight: [0, 1500, 10],
+  tierBaseWidth: [0, 1500, 10],
+  tierTopWidth: [0, 1000, 10],
+  tierTwist: [0, 400, 1],
+  hollowCount: [0, 12, 1],
+  hollowFrom: [0, 1, 0.01],
+  hollowTo: [0, 1, 0.01],
+  hollowWidth: [0, 1, 0.01],
+  hollowHeight: [0, 1200, 10],
+  barkTint: [0, 1, 0.01],
 };
 
 const GROUND_RANGES: Record<string, Range> = {
@@ -313,10 +342,10 @@ const BAND: Range = [-1, 1, 0.01];
 /** Atmosphere values are 0..1 densities and intensities. */
 const ATMOSPHERE_RANGE: Range = ALPHA;
 const WEATHER_RANGES: Record<string, Record<string, Range>> = {
-  mist: { fromAltitude: [0, 8000, 10], toAltitude: [0, 8000, 10], edge: [0, 2000, 10], density: ALPHA },
+  mist: { fromAltitude: [0, MAX_ALTITUDE, 10], toAltitude: [0, MAX_ALTITUDE, 10], edge: [0, 2000, 10], density: ALPHA },
   storm: {
-    fromAltitude: [0, 8000, 10],
-    toAltitude: [0, 8000, 10],
+    fromAltitude: [0, MAX_ALTITUDE, 10],
+    toAltitude: [0, MAX_ALTITUDE, 10],
     edge: [0, 2000, 10],
     grip: ALPHA,
     lightningThreshold: ALPHA,
@@ -414,6 +443,30 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     grassPerBranch: [0, 20, 1],
   },
   muteButton: { alpha: ALPHA, iconScale: [0.1, 1, 0.01], size: [16, 120, 1], radius: [0, 60, 1] },
+  treeDecor: {
+    canopyBackAlpha: ALPHA,
+    canopyFrontAlpha: ALPHA,
+    canopyBiomeMix: ALPHA,
+    canopyPuffs: [0, 24, 1],
+    canopyPuffSpread: [0, 1.5, 0.01],
+    rootWidth: [0, 30, 0.5],
+    rootAlpha: ALPHA,
+    rootCurl: [0, 0.6, 0.01],
+    needleAlpha: ALPHA,
+    needleBiomeMix: ALPHA,
+    needleShade: ALPHA,
+    twigWidth: [0, 20, 0.5],
+    hollowAlpha: ALPHA,
+    hollowGlowAlpha: ALPHA,
+    hollowGlowWidth: [0, 40, 0.5],
+    hollowHaloScale: [1, 4, 0.05],
+    hollowHaloAlpha: ALPHA,
+    streakAlpha: ALPHA,
+    streakWidth: [0, 20, 0.5],
+    streakCount: [0, 24, 1],
+    streakLength: [0, 6, 0.05],
+    streakWave: [0, 60, 1],
+  },
   airflow: {
     radius: [40, 600, 5], // the streak count grows with (radius / spacing)^2
     spacing: [24, 160, 1],
@@ -491,6 +544,10 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     ringWidth: [0, 10, 0.5],
     alpha: ALPHA,
     ringAlpha: ALPHA,
+    // Screen px the anchors never shrink below when zoomed out (route readability).
+    minScreenRadius: [0, 12, 0.5],
+    minScreenRing: [0, 24, 0.5],
+    minScreenRingWidth: [0, 6, 0.25],
   },
   ground: {
     surfaceWidth: [0, 20, 0.5],
@@ -504,6 +561,8 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
 
 export class DevPanel {
   private readonly pane: Pane;
+  /** The active archetype's trunk / branches / decor folder (Tree folder). */
+  private archetypeFolder: FolderApi | null = null;
 
   constructor(
     private readonly config: GameConfig,
@@ -676,12 +735,31 @@ export class DevPanel {
     f.addBinding(this.debug, 'showAnchors', { label: 'show anchors' }).on('change', (ev) =>
       this.hooks.onShowAnchorsChanged(ev.value),
     );
-
-    bindValues(f.addFolder({ title: 'trunk', expanded: false }), world.trunk, TRUNK_RANGES, onWorld);
-    bindValues(f.addFolder({ title: 'branches', expanded: false }), world.branches, BRANCH_RANGES, onWorld);
     // The swamp is drawn, not generated: a redraw is enough.
     const onVisuals = () => this.hooks.onVisualsChanged();
     bindValues(f.addFolder({ title: 'ground', expanded: false }), world.ground, GROUND_RANGES, onVisuals);
+
+    // Archetype: switching rebuilds the folder below for the chosen tree, then regenerates.
+    const options = Object.fromEntries(Object.entries(world.archetypes).map(([id, a]) => [`${a.name} (${id})`, id]));
+    f.addBinding(world, 'archetype', { label: 'archetype', options }).on('change', () => {
+      // After the current pane.refresh() pass (N on the results screen refreshes the pane),
+      // so its folder is never disposed while the pane is still walking its children.
+      queueMicrotask(() => this.buildArchetypeFolder(f));
+      onWorld();
+    });
+    this.buildArchetypeFolder(f);
+  }
+
+  /** Only the active archetype's trunk, branches and decor (rebuilt when it changes). */
+  private buildArchetypeFolder(parent: FolderApi): void {
+    this.archetypeFolder?.dispose();
+    const onWorld = () => this.hooks.onWorldChanged();
+    const arch = archetypeOf(this.config.world);
+    const f = parent.addFolder({ title: `archetype · ${arch.name}`, expanded: false });
+    bindValues(f.addFolder({ title: 'trunk', expanded: false }), arch.trunk, TRUNK_RANGES, onWorld);
+    bindValues(f.addFolder({ title: 'branches', expanded: false }), arch.branches, BRANCH_RANGES, onWorld);
+    bindValues(f.addFolder({ title: 'decor', expanded: false }), arch.decor, DECOR_RANGES, onWorld);
+    this.archetypeFolder = f;
   }
 
   private buildPalette(): void {

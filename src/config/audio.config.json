@@ -9,7 +9,7 @@
     "maxGain": 0.35,
     "speedForMax": 1400,
     "altitudeGain": 0.12,
-    "altitudeForMax": 6000,
+    "altitudeForMax": 9500,
     "minFrequency": 250,
     "maxFrequency": 1600,
     "q": 0.8,

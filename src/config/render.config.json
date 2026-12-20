@@ -18,12 +18,46 @@
   "branch": {
     "shadeAlpha": 0.75
   },
+  "treeDecor": {
+    "canopyBackColor": "#1d3a27",
+    "canopyFrontColor": "#33603a",
+    "canopyBackAlpha": 0.6,
+    "canopyFrontAlpha": 0.78,
+    "canopyBiomeMix": 0.4,
+    "canopyPuffs": 5,
+    "canopyPuffSpread": 0.6,
+    "rootWidth": 7,
+    "rootAlpha": 0.85,
+    "rootCurl": 0.12,
+    "needleColor": "#1b4230",
+    "needleAlpha": 0.85,
+    "needleBiomeMix": 0.35,
+    "needleShade": 0.35,
+    "twigWidth": 5,
+    "hollowColor": "#061015",
+    "hollowAlpha": 0.95,
+    "hollowGlowColor": "#8ff3ff",
+    "hollowGlowAlpha": 0.75,
+    "hollowGlowWidth": 12,
+    "hollowHaloScale": 1.8,
+    "hollowHaloAlpha": 0.22,
+    "streakColor": "#e6fbff",
+    "streakAlpha": 0.5,
+    "streakWidth": 5,
+    "streakCount": 4,
+    "streakLength": 2.4,
+    "streakWave": 10,
+    "barkTintColor": "#dde6ea"
+  },
   "anchor": {
     "radius": 6,
     "ringRadius": 13,
     "ringWidth": 2,
     "alpha": 0.95,
-    "ringAlpha": 0.45
+    "ringAlpha": 0.45,
+    "minScreenRadius": 3,
+    "minScreenRing": 7,
+    "minScreenRingWidth": 1.5
   },
   "player": {
     "cloak": "#3f8f7a",

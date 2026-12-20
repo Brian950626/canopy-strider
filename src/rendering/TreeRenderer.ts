@@ -1,12 +1,18 @@
 /**
  * Draws a TreeData with PixiJS v8 Graphics: no textures, everything procedural.
  *
+ * Back to front: canopy (banyan clumps, fir needle tiers), branches, twigs (out to anchors
+ * past the tips), aerial roots, trunk, hollows (glow and airflow streaks), swamp, anchors.
+ * The canopy sits behind the branches so it never hides a surface to stand on. A tree with
+ * `decor.barkTint` has its bark and branch colours mixed toward treeDecor.barkTintColor.
+ *
  * Geometry is rebuilt only when the tree, palette or style changes (draw()), never per
  * frame; the camera moves the parent container instead.
  */
 import { Container, Graphics } from 'pixi.js';
 import type { GroundConfig, RenderConfig } from '../config';
-import { clamp } from '../core/MathUtils';
+import { lerpColor, parseHex } from '../core/Color';
+import { clamp, TAU } from '../core/MathUtils';
 import { SeededRandom } from '../core/SeededRandom';
 import type { BiomePaletteKey } from '../world/BiomeManager';
 import type { Branch, TreeData, TrunkSample } from '../world/TreeGenerator';
@@ -21,31 +27,175 @@ const MIN_COLOR_BAND = 10;
 
 /** Decorrelates ripple placement from the tree's own random stream. */
 const RIPPLE_SEED_SALT = 0x5eed;
+/** Decorrelates canopy puff placement from the tree's own random stream. */
+const CANOPY_SEED_SALT = 0xc0f1;
+/** Safety cap on puffs per canopy clump and streaks per hollow. */
+const MAX_PUFFS = 24;
+/** Points along each wavy airflow streak. */
+const STREAK_POINTS = 12;
+
+/** The palette keys a bark tint changes (trunk and branches; not sky, swamp or anchors). */
+const BARK_KEYS = ['trunk', 'trunkShade', 'trunkHighlight', 'bark', 'branch', 'branchShade'] as const;
+
+/**
+ * Anchor dot, ring and ring width in world px at camera `zoom`: the configured world size,
+ * but never under the minimum screen size, so the grapple route stays readable zoomed out.
+ */
+export function anchorSize(style: RenderConfig['anchor'], zoom: number): { radius: number; ringRadius: number; ringWidth: number } {
+  const z = Math.max(zoom, 1e-3);
+  return {
+    radius: Math.max(style.radius, style.minScreenRadius / z),
+    ringRadius: Math.max(style.ringRadius, style.minScreenRing / z),
+    ringWidth: Math.max(style.ringWidth, style.minScreenRingWidth / z),
+  };
+}
+
+/** `palette` with its bark and branch colours mixed `amount` (0..1) toward `tint`. */
+export function tintPalette(palette: TreePalette, tint: number, amount: number): TreePalette {
+  if (amount <= 0) return palette;
+  const out = { ...palette };
+  for (const key of BARK_KEYS) out[key] = lerpColor(palette[key], tint, amount);
+  return out;
+}
 
 export class TreeRenderer {
   readonly view = new Container({ label: 'tree' });
 
+  private readonly canopyLayer = new Graphics({ label: 'canopy' });
   private readonly branchLayer = new Graphics({ label: 'branches' });
+  private readonly twigLayer = new Graphics({ label: 'twigs' });
+  private readonly rootLayer = new Graphics({ label: 'aerial-roots' });
   private readonly trunkLayer = new Graphics({ label: 'trunk' });
+  private readonly hollowLayer = new Graphics({ label: 'hollows' });
   private readonly groundLayer = new Graphics({ label: 'ground' });
   private readonly anchorLayer = new Graphics({ label: 'anchors' });
+  /** Camera zoom the anchors are sized for, and what they were last drawn from. */
+  private zoom = 1;
+  private drawn: { tree: TreeData; paletteAt: PaletteAt } | null = null;
 
   constructor(private readonly style: RenderConfig) {
     // Branches sit behind the trunk so their embedded roots are hidden;
     // the swamp sits in front of the trunk base.
-    this.view.addChild(this.branchLayer, this.trunkLayer, this.groundLayer, this.anchorLayer);
+    this.view.addChild(
+      this.canopyLayer,
+      this.branchLayer,
+      this.twigLayer,
+      this.rootLayer,
+      this.trunkLayer,
+      this.hollowLayer,
+      this.groundLayer,
+      this.anchorLayer,
+    );
   }
 
   set showAnchors(visible: boolean) {
     this.anchorLayer.visible = visible;
   }
 
+  /** Size the anchors for the camera zoom; only the anchor layer is redrawn, and only on change. */
+  setZoom(zoom: number): void {
+    if (!Number.isFinite(zoom) || zoom <= 0 || zoom === this.zoom) return;
+    this.zoom = zoom;
+    if (this.drawn) this.drawAnchors(this.drawn.tree, this.drawn.paletteAt);
+  }
+
   /** Draw the tree; every part is coloured by the biome palette at its own altitude. */
   draw(tree: TreeData, paletteAt: PaletteAt, ground: GroundConfig): void {
-    this.drawBranches(tree.branches, paletteAt);
-    this.drawTrunk(tree.trunk, paletteAt);
+    const tint = parseHex(this.style.treeDecor.barkTintColor);
+    const bark: PaletteAt = (altitude) => tintPalette(paletteAt(altitude), tint, tree.decor.barkTint);
+    this.drawCanopy(tree, paletteAt);
+    this.drawBranches(tree.branches, bark);
+    this.drawTwigs(tree, bark);
+    this.drawRoots(tree, bark);
+    this.drawTrunk(tree.trunk, bark);
+    this.drawHollows(tree);
     this.drawGround(tree, paletteAt(0), ground);
+    this.drawn = { tree, paletteAt };
     this.drawAnchors(tree, paletteAt);
+  }
+
+  /** Banyan canopy clumps (far layer first) and fir needle tiers, tinted toward each band's far silhouette. */
+  private drawCanopy(tree: TreeData, paletteAt: PaletteAt): void {
+    const s = this.style.treeDecor;
+    const g = this.canopyLayer;
+    g.clear();
+    const rng = new SeededRandom(tree.seed ^ CANOPY_SEED_SALT);
+    const puffs = clamp(Math.round(s.canopyPuffs), 0, MAX_PUFFS);
+    for (const layer of [0, 1] as const) {
+      const base = parseHex(layer === 0 ? s.canopyBackColor : s.canopyFrontColor);
+      const alpha = layer === 0 ? s.canopyBackAlpha : s.canopyFrontAlpha;
+      for (const c of tree.decor.canopy) {
+        if (c.layer !== layer) continue;
+        const color = lerpColor(base, paletteAt(tree.groundY - c.y).farSilhouette, s.canopyBiomeMix);
+        // A cloud of puffs round a core, spread over the top so the clump reads as foliage.
+        g.ellipse(c.x, c.y, c.radius, c.radius * 0.7);
+        for (let i = 0; i < puffs; i++) {
+          const a = Math.PI + (Math.PI * (i + 0.5)) / puffs + rng.range(-0.2, 0.2);
+          const r = c.radius * rng.range(0.4, 0.6);
+          g.circle(c.x + Math.cos(a) * c.radius * s.canopyPuffSpread, c.y + Math.sin(a) * c.radius * s.canopyPuffSpread * 0.8, r);
+        }
+        g.fill({ color, alpha });
+      }
+    }
+    for (const t of tree.decor.tiers) {
+      const color = lerpColor(parseHex(s.needleColor), paletteAt(tree.groundY - t.y).farSilhouette, s.needleBiomeMix);
+      g.poly([t.x - t.halfWidth, t.y, t.x + t.halfWidth, t.y, t.x, t.y - t.height]).fill({ color, alpha: s.needleAlpha });
+      // The shaded right half gives the tier a 2.5D cone.
+      g.poly([t.x, t.y, t.x + t.halfWidth, t.y, t.x, t.y - t.height]).fill({ color: lerpColor(color, 0, s.needleShade), alpha: s.needleAlpha });
+    }
+  }
+
+  /** Thin twigs from a branch tip out to a tip anchor placed past it (spiral fir). */
+  private drawTwigs(tree: TreeData, paletteAt: PaletteAt): void {
+    const g = this.twigLayer;
+    g.clear();
+    for (const b of tree.branches) {
+      const end = b.points[b.points.length - 1];
+      const tip = b.anchorIds.map((id) => tree.anchors[id]).find((a) => a?.kind === 'tip');
+      if (!end || !tip || Math.hypot(tip.x - end.x, tip.y - end.y) < 1) continue;
+      g.moveTo(end.x, end.y).lineTo(tip.x, tip.y).stroke({ width: this.style.treeDecor.twigWidth, color: paletteAt(b.altitude).branch, cap: 'round' });
+    }
+  }
+
+  /** Banyan aerial roots: gently curling strands hanging under the branches. */
+  private drawRoots(tree: TreeData, paletteAt: PaletteAt): void {
+    const s = this.style.treeDecor;
+    const g = this.rootLayer;
+    g.clear();
+    for (const r of tree.decor.roots) {
+      const curl = r.length * s.rootCurl * (r.branchId % 2 === 0 ? 1 : -1);
+      g.moveTo(r.x, r.y)
+        .quadraticCurveTo(r.x + curl, r.y + r.length * 0.5, r.x, r.y + r.length)
+        .stroke({ width: s.rootWidth, color: paletteAt(tree.groundY - r.y).branchShade, alpha: s.rootAlpha, cap: 'round' });
+    }
+  }
+
+  /** Wind-hollow hollows: a soft halo, a dark recess with a glowing rim, airflow rising out of it. */
+  private drawHollows(tree: TreeData): void {
+    const s = this.style.treeDecor;
+    const g = this.hollowLayer;
+    g.clear();
+    const glow = parseHex(s.hollowGlowColor);
+    const streaks = clamp(Math.round(s.streakCount), 0, MAX_PUFFS);
+    for (const h of tree.decor.hollows) {
+      g.ellipse(h.x, h.y, h.rx * s.hollowHaloScale, h.ry * s.hollowHaloScale).fill({ color: glow, alpha: s.hollowHaloAlpha });
+      g.ellipse(h.x, h.y, h.rx, h.ry).fill({ color: parseHex(s.hollowColor), alpha: s.hollowAlpha });
+      g.ellipse(h.x, h.y, h.rx, h.ry).stroke({ width: s.hollowGlowWidth, color: glow, alpha: s.hollowGlowAlpha });
+      // Vertical airflow: wavy streaks rising from inside the hollow up the trunk.
+      for (let i = 0; i < streaks; i++) {
+        const x0 = h.x + (streaks > 1 ? i / (streaks - 1) - 0.5 : 0) * h.rx * 1.2;
+        const bottom = h.y + h.ry * 0.6;
+        const top = h.y - h.ry * s.streakLength;
+        for (let k = 0; k <= STREAK_POINTS; k++) {
+          const u = k / STREAK_POINTS;
+          const x = x0 + Math.sin(u * TAU + i) * s.streakWave;
+          const y = bottom + (top - bottom) * u;
+          if (k === 0) g.moveTo(x, y);
+          else g.lineTo(x, y);
+        }
+      }
+      if (streaks > 0) g.stroke({ width: s.streakWidth, color: parseHex(s.streakColor), alpha: s.streakAlpha, cap: 'round' });
+    }
   }
 
   destroy(): void {
@@ -146,10 +296,11 @@ export class TreeRenderer {
     const s = this.style.anchor;
     const g = this.anchorLayer;
     g.clear();
+    const size = anchorSize(s, this.zoom);
     for (const a of tree.anchors) {
       const color = paletteAt(tree.groundY - a.y).anchor;
-      g.circle(a.x, a.y, s.ringRadius).stroke({ width: s.ringWidth, color, alpha: s.ringAlpha });
-      g.circle(a.x, a.y, s.radius).fill({ color, alpha: s.alpha });
+      g.circle(a.x, a.y, size.ringRadius).stroke({ width: size.ringWidth, color, alpha: s.ringAlpha });
+      g.circle(a.x, a.y, size.radius).fill({ color, alpha: s.alpha });
     }
   }
 }

@@ -23,16 +23,17 @@ describe('AmbientParticles', () => {
   it('keeps every particle inside the view as they drift and the view moves', () => {
     const { particles } = make();
     let view = { ...VIEW };
+    // Collect strays and assert once: tens of thousands of expect() calls made this test
+    // time out when the machine was busy.
+    const outside: string[] = [];
     for (let i = 0; i < 600; i++) {
       view = { left: view.left + 3, right: view.right + 3, top: view.top - 4, bottom: view.bottom - 4 };
       particles.update(1 / 60, view, DENSITY, 0.5);
       for (const p of particles.list) {
-        expect(p.x).toBeGreaterThanOrEqual(view.left);
-        expect(p.x).toBeLessThanOrEqual(view.right);
-        expect(p.y).toBeGreaterThanOrEqual(view.top);
-        expect(p.y).toBeLessThanOrEqual(view.bottom);
+        if (p.x < view.left || p.x > view.right || p.y < view.top || p.y > view.bottom) outside.push(`step ${i}: ${p.kind} at (${p.x}, ${p.y})`);
       }
     }
+    expect(outside).toEqual([]);
   });
 
   it('caps cloud puffs at cloudMax and keeps them in the lower part of the view (a cloud sea)', () => {

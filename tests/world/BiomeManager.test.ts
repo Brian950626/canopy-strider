@@ -21,7 +21,7 @@ describe('BiomeManager', () => {
   it('is pure inside a band, away from its edges', () => {
     const { biomes, config } = make();
     const amber = config.biomes[1]!;
-    const s = biomes.sample(2100);
+    const s = biomes.sample((amber.fromAltitude + config.biomes[2]!.fromAltitude) / 2);
     expect(s.index).toBe(1);
     expect(s.blend).toBe(0);
     expect(s.palette.trunk).toBe(parseHex(amber.palette.trunk));
@@ -48,9 +48,10 @@ describe('BiomeManager', () => {
   });
 
   it('switches hard when blendHeight is 0', () => {
-    const { biomes } = make(0);
-    expect(biomes.sample(1399.9).index).toBe(0);
-    expect(biomes.sample(1400).index).toBe(1);
+    const { biomes, config } = make(0);
+    const edge = config.biomes[1]!.fromAltitude;
+    expect(biomes.sample(edge - 0.1).index).toBe(0);
+    expect(biomes.sample(edge).index).toBe(1);
   });
 
   it('reads colours live from the config', () => {
@@ -61,13 +62,16 @@ describe('BiomeManager', () => {
 
   it('stays continuous when blendHeight is wider than a band', () => {
     const config = createConfig().biomes;
-    config.blendHeight = 2000; // amber falls is only 1400 px tall
+    const amberHeight = config.biomes[2]!.fromAltitude - config.biomes[1]!.fromAltitude;
+    config.blendHeight = amberHeight * 1.4; // wider than the whole amber falls band
     const biomes = new BiomeManager(config);
     let previous = biomes.sample(0).atmosphere.rayIntensity;
-    for (let altitude = 1; altitude <= 5000; altitude++) {
+    let worst = 0; // the biggest 1 px jump, asserted once
+    for (let altitude = 1; altitude <= config.biomes[3]!.fromAltitude + amberHeight; altitude++) {
       const rays = biomes.sample(altitude).atmosphere.rayIntensity;
-      expect(Math.abs(rays - previous)).toBeLessThan(0.01);
+      worst = Math.max(worst, Math.abs(rays - previous));
       previous = rays;
     }
+    expect(worst).toBeLessThan(0.01);
   });
 });

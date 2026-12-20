@@ -1,14 +1,14 @@
 {
   "mist": {
-    "fromAltitude": 2500,
-    "toAltitude": 4300,
-    "edge": 500,
+    "fromAltitude": 3960,
+    "toAltitude": 6810,
+    "edge": 790,
     "density": 0.55
   },
   "storm": {
-    "fromAltitude": 3700,
-    "toAltitude": 5100,
-    "edge": 400,
+    "fromAltitude": 5860,
+    "toAltitude": 8080,
+    "edge": 630,
     "grip": 0.35,
     "lightningThreshold": 0.5,
     "rainDensity": 1,

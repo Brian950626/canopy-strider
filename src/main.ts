@@ -32,7 +32,7 @@ import { BiomeManager } from './world/BiomeManager';
 import { RunProgress } from './world/RunProgress';
 import { strikePlayer } from './world/LightningStrike';
 import { SeedField, placeSeeds, summitAltitude } from './world/SeedField';
-import { generateTree, trunkAt, type TreeData } from './world/TreeGenerator';
+import { generateTree, nextArchetype, trunkAt, type TreeData } from './world/TreeGenerator';
 import { WeatherSystem } from './world/WeatherSystem';
 
 /** Exponential smoothing for the FPS readout only. */
@@ -156,8 +156,9 @@ async function bootstrap(): Promise<void> {
   let seedField = new SeedField([], config.abilities.seeds);
   let bandColors: number[] = [];
   const run = new RunProgress(config.abilities.unlocks, 0);
-  /** This session's best time per tree seed (saving is a later milestone). */
-  const bestTimes = new Map<number, number>();
+  /** This session's best time per tree (archetype and seed; saving is a later milestone). */
+  const bestTimes = new Map<string, number>();
+  const treeKey = () => `${tree.archetype}:${tree.seed}`;
   const placeClimb = () => {
     summit = summitAltitude(tree, config.world.summit);
     let top = tree.branches[0];
@@ -210,10 +211,10 @@ async function bootstrap(): Promise<void> {
   });
   events.on('run:finish', (e) => {
     juice.addTrauma(config.abilities.feel.summitTrauma);
-    const best = bestTimes.get(config.world.seed) ?? null;
+    const best = bestTimes.get(treeKey()) ?? null;
     const abilities = run.unlocked().map((id) => config.abilities.unlocks[id].name);
     results.show({ time: e.time, seeds: e.seeds, total: e.total, abilities, best, assisted: run.assisted });
-    if (!run.assisted && (best === null || e.time < best)) bestTimes.set(config.world.seed, e.time);
+    if (!run.assisted && (best === null || e.time < best)) bestTimes.set(treeKey(), e.time);
   });
 
   const altitudeOf = (y: number) => tree.groundY - y;
@@ -281,12 +282,13 @@ async function bootstrap(): Promise<void> {
     placeClimb();
     resetClimb();
   };
-  /** Climb again (the same tree) or on a new one, from the start. */
+  /** Climb again (the same tree) or on a new one, from the start: the next archetype, a new seed. */
   function newClimb(newTree: boolean): void {
     if (newTree) {
+      config.world.archetype = nextArchetype(config.world, tree.archetype);
       config.world.seed = Math.floor(Math.random() * WORLD_SEED_RANGE);
       regenerate();
-      devPanel.refresh(); // shows the new seed; its change event would only regenerate again
+      devPanel.refresh(); // shows the new tree; its change events would only regenerate again
       worldDirty = false;
     }
     resetClimb(); // first, so the spawn refills dashes without last climb's unlocks
@@ -450,6 +452,7 @@ async function bootstrap(): Promise<void> {
     // Biome, parallax, particles and weather follow the drawn camera.
     const sample = biomes.sample(renderCamera.altitude);
     const zoom = config.world.camera.zoom;
+    treeRenderer.setZoom(zoom); // anchors keep a minimum screen size when zoomed out (redrawn only on change)
     const halfW = app.screen.width / 2 / zoom;
     const halfH = app.screen.height / 2 / zoom;
     const centreY = tree.groundY - renderCamera.altitude;

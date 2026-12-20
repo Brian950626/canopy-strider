@@ -1,5 +1,5 @@
 {
-  "blendHeight": 600,
+  "blendHeight": 950,
   "biomes": [
     {
       "id": "rootSwamp",
@@ -35,7 +35,7 @@
     {
       "id": "amberFalls",
       "name": "琥珀瀑布林",
-      "fromAltitude": 1400,
+      "fromAltitude": 2200,
       "palette": {
         "swampWater": "#14302a",
         "swampHighlight": "#4f8a73",
@@ -66,7 +66,7 @@
     {
       "id": "mistSpruce",
       "name": "迷霧風暴雲杉",
-      "fromAltitude": 2800,
+      "fromAltitude": 4430,
       "palette": {
         "swampWater": "#14302a",
         "swampHighlight": "#4f8a73",
@@ -97,7 +97,7 @@
     {
       "id": "cloudSummit",
       "name": "雲海日出之巔",
-      "fromAltitude": 4400,
+      "fromAltitude": 6970,
       "palette": {
         "swampWater": "#14302a",
         "swampHighlight": "#4f8a73",
