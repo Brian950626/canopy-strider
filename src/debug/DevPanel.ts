@@ -413,8 +413,13 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     maxLength: [0, 160, 1],
     flowSpeed: [0, 4, 0.05],
     travel: [0, 120, 1],
-    width: [0.5, 6, 0.5],
+    width: [0.5, 8, 0.5],
     alpha: ALPHA,
+    edgeFade: [0, 1, 0.01], // share of the radius that fades out at the rim
+    headLength: [0, 30, 0.5],
+    headAngle: [0.1, 1.4, 0.01], // radians off the shaft
+    haloWidth: [0, 20, 0.5],
+    haloAlpha: ALPHA,
     thermalThreshold: [0, 400, 5],
     fadeIn: [0, 20, 0.5],
     fadeOut: [0, 20, 0.5],

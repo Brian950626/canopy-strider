@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { createConfig } from '../../src/config';
 import type { WindSampler } from '../../src/physics/WindField';
-import { AirflowSight, airflowStreaks, type Streak } from '../../src/rendering/AirflowSight';
+import { AirflowSight, airflowStreaks, arrowHead, edgeFade, type Streak } from '../../src/rendering/AirflowSight';
 
 /** Steady east wind of `speed`; a thermal rising at x > 0 when `thermal`. */
 function wind(speed: number, thermal = false): WindSampler {
@@ -73,6 +73,54 @@ describe('airflowStreaks', () => {
     expect(out.length).toBe(n);
     expect(out[0]).toBe(first); // the same objects, refilled
 
+  });
+
+  it('keeps more streaks bright when only the rim fades (edgeFade < 1)', () => {
+    const bright = (fade: number) => {
+      const s = settings();
+      s.edgeFade = fade;
+      const out: Streak[] = [];
+      airflowStreaks(wind(200), 0, 0, 0.3, s, out);
+      return out.filter((k) => k.alpha >= s.alpha * 0.5).length;
+    };
+    expect(bright(0.35)).toBeGreaterThan(bright(1) * 1.5);
+  });
+});
+
+describe('edgeFade', () => {
+  it('is 1 across the inner area and falls to 0 at the radius', () => {
+    expect(edgeFade(0, 100, 0.3)).toBe(1);
+    expect(edgeFade(69, 100, 0.3)).toBe(1);
+    expect(edgeFade(85, 100, 0.3)).toBeCloseTo(0.5, 5);
+    expect(edgeFade(100, 100, 0.3)).toBe(0);
+    expect(edgeFade(120, 100, 0.3)).toBe(0);
+  });
+
+  it('fades linearly from the centre at 1 and cuts hard at 0', () => {
+    expect(edgeFade(25, 100, 1)).toBeCloseTo(0.75, 5);
+    expect(edgeFade(99, 100, 0)).toBe(1);
+    expect(edgeFade(100, 100, 0)).toBe(0);
+  });
+});
+
+describe('arrowHead', () => {
+  const streak = (x1: number, y1: number): Streak => ({ x0: 0, y0: 0, x1, y1, alpha: 1, thermal: false });
+
+  it('puts two barbs behind the tip, symmetric about the shaft', () => {
+    const h = arrowHead(streak(40, 0), 10, Math.PI / 6);
+    for (const [x, y] of [[h.lx, h.ly], [h.rx, h.ry]] as const) {
+      expect(Math.hypot(x - 40, y)).toBeCloseTo(10, 5);
+      expect(x).toBeLessThan(40); // behind the tip
+      expect(Math.atan2(Math.abs(y), 40 - x)).toBeCloseTo(Math.PI / 6, 5);
+    }
+    expect(h.ly).toBeCloseTo(-h.ry, 5);
+  });
+
+  it('never makes the head longer than the shaft, and copes with a zero-length streak', () => {
+    const h = arrowHead(streak(4, 0), 10, Math.PI / 6);
+    expect(Math.hypot(h.lx - 4, h.ly)).toBeCloseTo(4, 5);
+    const z = arrowHead(streak(0, 0), 10, Math.PI / 6);
+    expect([z.lx, z.ly, z.rx, z.ry]).toEqual([0, 0, 0, 0]);
   });
 });
 
