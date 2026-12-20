@@ -4,14 +4,15 @@
  * PlayerEntity owns one context and hands it to the state machine; the states are
  * stateless objects, so all mutable player data lives here and is easy to inspect.
  */
-import type { PhysicsConfig } from '../../config';
+import type { GlideConfig, PhysicsConfig } from '../../config';
 import type { InputReader } from '../../core/InputManager';
 import type { Vec2 } from '../../core/MathUtils';
 import type { CollisionSystem } from '../../physics/CollisionSystem';
 import type { VerletRope } from '../../physics/VerletRope';
+import type { WindSampler } from '../../physics/WindField';
 import type { AnchorPoint } from './Grapple';
 
-export type PlayerSettings = Pick<PhysicsConfig, 'player' | 'swing' | 'grapple' | 'rope'>;
+export type PlayerSettings = Pick<PhysicsConfig, 'player' | 'swing' | 'grapple' | 'rope'> & { glide: GlideConfig };
 
 export interface PlayerBody {
   /** Centre of the body (also where the vine attaches). */
@@ -48,4 +49,11 @@ export interface PlayerContext {
   /** Branch being dropped through, ignored by landing until the timer runs out. */
   dropThroughId: number | null;
   dropThroughTimer: number;
+
+  /** Wind acting on the glider. */
+  wind: WindSampler;
+  /** Simulation seconds since creation (wind is sampled at this time). */
+  time: number;
+  /** Seconds jump has been held while falling; the glider opens at glide.deployDelay. */
+  glideCharge: number;
 }

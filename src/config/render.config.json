@@ -59,5 +59,37 @@
     "rippleAlpha": 0.35,
     "rippleMinLength": 40,
     "rippleMaxLength": 180
+  },
+  "glider": {
+    "canopy": "#d9c9a3",
+    "canopyShade": "#a8946a",
+    "strut": "#3b2f26",
+    "span": 64,
+    "depth": 14,
+    "lift": 30,
+    "strutWidth": 1.5,
+    "maxPitch": 0.35
+  },
+  "juice": {
+    "hitstopDuration": 0.06,
+    "hitstopCooldown": 0.25,
+    "hitTrauma": 0.45,
+    "traumaDecay": 1.6,
+    "shakeMaxOffset": 14,
+    "shakeFrequency": 22,
+    "trailInterval": 0.035,
+    "trailCount": 6,
+    "trailLifetime": 0.22,
+    "trailMinSpeed": 650,
+    "trailAlpha": 0.35
+  },
+  "wind": {
+    "arrowColor": "#cfe8ff",
+    "thermalColor": "#ffd59a",
+    "gridSpacing": 120,
+    "arrowScale": 0.25,
+    "arrowWidth": 1.5,
+    "alpha": 0.55,
+    "thermalAlpha": 0.12
   }
 }

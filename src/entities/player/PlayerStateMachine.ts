@@ -6,7 +6,7 @@
  * transition per fixed step (exit old, then enter new), so a state can never bounce
  * through several others inside one step.
  */
-export type PlayerStateId = 'grounded' | 'airborne' | 'swinging';
+export type PlayerStateId = 'grounded' | 'airborne' | 'swinging' | 'gliding';
 
 export interface PlayerState<C> {
   readonly id: PlayerStateId;

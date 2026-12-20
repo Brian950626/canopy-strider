@@ -1,22 +1,31 @@
 /**
- * Entry point: fixed-step GameLoop, procedural greatwood, the player and the DevPanel.
+ * Entry point: fixed-step GameLoop, procedural greatwood, wind, the player, game-feel
+ * effects and the DevPanel.
  * Wiring only; each system lives in its own module.
  */
 import { Application, Container } from 'pixi.js';
 import { biomeAt, createConfig } from './config';
+import { EventBus } from './core/EventBus';
+import type { GameEvents } from './core/GameEvents';
 import { lerp, type Vec2 } from './core/MathUtils';
 import { GameLoop } from './core/GameLoop';
 import { InputManager } from './core/InputManager';
 import { DevPanel, type DebugState, type LoopStats } from './debug/DevPanel';
 import { PlayerEntity } from './entities/player/PlayerEntity';
 import { CollisionSystem } from './physics/CollisionSystem';
+import { WindField, type WindLayout } from './physics/WindField';
 import { Camera } from './rendering/Camera';
+import { JuicyEffects } from './rendering/JuicyEffects';
 import { PlayerRenderer } from './rendering/PlayerRenderer';
 import { TreeRenderer } from './rendering/TreeRenderer';
-import { generateTree, type TreeData } from './world/TreeGenerator';
+import { WindRenderer } from './rendering/WindRenderer';
+import { generateTree, trunkAt, type TreeData } from './world/TreeGenerator';
 
 /** Exponential smoothing for the FPS readout only. */
 const FPS_SMOOTHING = 0.1;
+/** Decorrelate wind and shake noise from the tree, which uses the same world seed. */
+const WIND_SEED_SALT = 0x3f1d;
+const SHAKE_SEED_SALT = 0x51a7;
 
 async function bootstrap(): Promise<void> {
   const config = createConfig();
@@ -37,19 +46,37 @@ async function bootstrap(): Promise<void> {
   app.stage.addChild(world);
   const treeRenderer = new TreeRenderer(config.render);
   const playerRenderer = new PlayerRenderer(config.render, config.physics);
-  world.addChild(treeRenderer.view, playerRenderer.view);
+  const windRenderer = new WindRenderer(config.render.wind);
+  world.addChild(treeRenderer.view, windRenderer.view, playerRenderer.view);
 
   let tree: TreeData = generateTree(config.world);
+  const windLayout = (): WindLayout => ({
+    groundY: tree.groundY,
+    topAltitude: tree.height,
+    trunkX: (altitude) => trunkAt(tree, altitude).x,
+  });
+  const windSeed = () => config.world.seed ^ WIND_SEED_SALT;
+  const wind = new WindField(config.physics.wind, windSeed(), windLayout());
   const collision = new CollisionSystem(tree, config.world.ground);
   const camera = new Camera(config.world.camera, { min: 0, max: tree.height }, config.world.camera.startAltitude);
   const input = new InputManager(config.physics.input);
   input.attach(window, app.canvas);
-  const player = new PlayerEntity(config.physics, collision, tree.anchors);
+
+  // Gameplay publishes moments on the bus; game-feel effects listen.
+  const events = new EventBus<GameEvents>();
+  const juice = new JuicyEffects(config.render.juice, config.world.seed ^ SHAKE_SEED_SALT);
+  juice.connect(events);
+  // Nested config objects are shared, so DevPanel edits reach the player live.
+  const player = new PlayerEntity({ ...config.physics, glide: config.abilities.glide }, collision, tree.anchors, {
+    wind,
+    events,
+  });
 
   const altitudeOf = (y: number) => tree.groundY - y;
   const spawnPlayer = () => {
     const p = config.physics.player;
     player.spawn(p.spawnX, tree.groundY - p.spawnAltitude);
+    juice.clearTrail();
     camera.setPosition(player.body.pos.x, altitudeOf(player.body.pos.y) + config.world.camera.lookAhead);
   };
   spawnPlayer();
@@ -59,6 +86,7 @@ async function bootstrap(): Promise<void> {
     showAnchors: true,
     autoPan: false,
     cameraFollow: true,
+    showWind: false,
     jumpAltitude: camera.altitude,
   };
   const stats: LoopStats = {
@@ -75,6 +103,8 @@ async function bootstrap(): Promise<void> {
     playerSpeed: 0,
     playerAltitude: 0,
     ropeLength: 0,
+    windX: 0,
+    windY: 0,
   };
 
   const redraw = () => {
@@ -90,7 +120,9 @@ async function bootstrap(): Promise<void> {
     tree = generateTree(config.world);
     camera.setBounds({ min: 0, max: tree.height });
     redraw();
+    wind.rebuild(windSeed(), windLayout());
     player.setWorld(collision, tree.anchors);
+    juice.clearTrail();
   };
   const applyResolution = () => {
     const resolution = Math.min(window.devicePixelRatio || 1, config.render.display.resolutionCap);
@@ -106,24 +138,47 @@ async function bootstrap(): Promise<void> {
     aim.y = tree.groundY - camera.altitude + (input.pointer.y - app.screen.height / 2) / zoom;
   };
 
+  const shake: Vec2 = { x: 0, y: 0 };
   const loop = new GameLoop(config.physics.loop, {
     update: (dt) => {
+      // Hitstop: a frozen step simulates nothing (input stays queued) and holds every pose.
+      if (juice.consumeFrozenStep(dt)) {
+        player.hold();
+        camera.hold();
+        return;
+      }
       input.beginStep(dt);
       updateAim();
       player.update(dt, input, aim);
-      if (debug.cameraFollow) camera.setTarget(player.body.pos.x, altitudeOf(player.body.pos.y));
+      const { body } = player;
+      // prevPos, so a ghost is never drawn ahead of the interpolated player.
+      juice.recordTrail(body.prevPos.x, body.prevPos.y, Math.hypot(body.vel.x, body.vel.y), body.facing, dt);
+      if (debug.cameraFollow) camera.setTarget(body.pos.x, altitudeOf(body.pos.y));
       else camera.clearTarget();
       camera.update(dt);
     },
     render: (alpha) => {
       const zoom = config.world.camera.zoom;
       const a = debug.interpolation ? alpha : 1;
+      const camX = camera.renderX(a);
+      const camAltitude = camera.renderAltitude(a);
+      // Shake moves only the drawn world, never the simulation camera or the aim.
+      juice.shakeOffset(shake);
       world.scale.set(zoom);
       world.position.set(
-        app.screen.width / 2 - camera.renderX(a) * zoom,
-        app.screen.height / 2 - (tree.groundY - camera.renderAltitude(a)) * zoom,
+        app.screen.width / 2 - camX * zoom + shake.x,
+        app.screen.height / 2 - (tree.groundY - camAltitude) * zoom + shake.y,
       );
-      playerRenderer.render(player, a, performance.now() / 1000);
+      playerRenderer.render(player, a, performance.now() / 1000, juice.ghosts);
+      const halfW = app.screen.width / 2 / zoom;
+      const halfH = app.screen.height / 2 / zoom;
+      const centreY = tree.groundY - camAltitude;
+      windRenderer.render(wind, tree.groundY, player.time, {
+        left: camX - halfW,
+        right: camX + halfW,
+        top: centreY - halfH,
+        bottom: centreY + halfH,
+      });
     },
   });
   // The ticker has been running since app.init(); its first frame spans init and the first draw.
@@ -141,6 +196,9 @@ async function bootstrap(): Promise<void> {
     onShowAnchorsChanged: (visible) => (treeRenderer.showAnchors = visible),
     onRespawn: spawnPlayer,
     onPlayerLookChanged: () => (visualsDirty = true),
+    onWindChanged: () => wind.rebuild(windSeed(), windLayout()),
+    onShowWindChanged: (visible) => (windRenderer.visible = visible),
+    onTestJuice: () => juice.onGrappleHit(),
   });
 
   app.ticker.add((ticker) => {
@@ -151,6 +209,8 @@ async function bootstrap(): Promise<void> {
     // elapsedMS is raw (not capped by the ticker's minFPS); GameLoop does its own clamping.
     const frameMs = ticker.elapsedMS;
     const report = loop.tick(frameMs / 1000);
+    // Shake decays in real time (also during hitstop), clamped like the loop's frames.
+    juice.updateFrame(Math.min(frameMs / 1000, config.physics.loop.maxFrameTime));
 
     if (frameMs > 0) stats.fps = stats.fps === 0 ? 1000 / frameMs : lerp(stats.fps, 1000 / frameMs, FPS_SMOOTHING);
     stats.stepsPerFrame = report.steps;
@@ -162,10 +222,13 @@ async function bootstrap(): Promise<void> {
     stats.playerSpeed = Math.hypot(player.body.vel.x, player.body.vel.y);
     stats.playerAltitude = altitudeOf(player.feetY);
     stats.ropeLength = player.anchor ? player.ropeLength : 0;
+    const w = wind.sample(player.body.pos.x, player.body.pos.y, player.time);
+    stats.windX = w.x;
+    stats.windY = w.y;
   });
 
   // Dev-only handle for automated browser checks (Playwright, Antigravity); not in production builds.
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events } });
 
   // Coming back to a hidden tab should not replay or drop a burst of steps.
   document.addEventListener('visibilitychange', () => {

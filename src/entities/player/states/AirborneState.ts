@@ -7,17 +7,21 @@
  */
 import type { PlayerContext } from '../PlayerContext';
 import type { PlayerState } from '../PlayerStateMachine';
-import { airControl, feetOf, moveX, setFeetY, tryHook } from '../PlayerMotion';
+import { airControl, feetOf, landFrom, moveX, tryHook } from '../PlayerMotion';
+
+/** Absorbs float error when counting fixed steps of deploy charge. */
+const DEPLOY_EPSILON = 1e-9;
 
 export const AirborneState: PlayerState<PlayerContext> = {
   id: 'airborne',
 
   enter(ctx) {
     ctx.body.supportId = null;
+    ctx.glideCharge = 0;
   },
 
   update(ctx, dt) {
-    const { body, input, world } = ctx;
+    const { body, input } = ctx;
     const p = ctx.settings.player;
 
     // Read before ticking down, so coyoteTime is the full window (even if shorter than a step).
@@ -45,6 +49,17 @@ export const AirborneState: PlayerState<PlayerContext> = {
       }
     }
 
+    // Glider: jump held for deployDelay, except during the rise of a held jump (canCutJump).
+    // It may open while still rising after letting go of the vine, so the launch speed is
+    // turned into height. The delay keeps a jump pressed just before landing a buffered jump.
+    let deploy = false;
+    if (input.isDown('jump') && !ctx.canCutJump) {
+      ctx.glideCharge += dt;
+      deploy = ctx.glideCharge >= ctx.settings.glide.deployDelay - DEPLOY_EPSILON;
+    } else {
+      ctx.glideCharge = 0;
+    }
+
     const gravity = p.gravity * (body.vel.y > 0 ? p.fallGravityScale : 1);
     body.vel.y = Math.min(body.vel.y + gravity * dt, p.maxFallSpeed);
 
@@ -52,20 +67,8 @@ export const AirborneState: PlayerState<PlayerContext> = {
     moveX(ctx, body.vel.x * dt);
     body.pos.y += body.vel.y * dt;
 
-    const hit = world.landing(before, feetOf(ctx), ctx.dropThroughId ?? undefined);
-    // Tick the drop-through window after the landing test, so even a 0 s window skips the
-    // branch for the first step and the branch is never ignored for longer than asked.
-    if (ctx.dropThroughId !== null) {
-      ctx.dropThroughTimer -= dt;
-      if (ctx.dropThroughTimer <= 0) {
-        ctx.dropThroughId = null;
-        ctx.dropThroughTimer = 0;
-      }
-    }
-    if (!hit) return null;
-    setFeetY(ctx, hit.y);
-    body.vel.y = 0;
-    body.supportId = hit.id;
-    return 'grounded';
+    if (landFrom(ctx, before, dt)) return 'grounded';
+    // The glider opens after this step's movement, so the player never stalls a frame.
+    return deploy ? 'gliding' : null;
   },
 };

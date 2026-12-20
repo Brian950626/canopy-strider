@@ -86,6 +86,12 @@ export class Camera {
     else if (this.target) this.follow(dt, this.target);
   }
 
+  /** A frozen step (hitstop): nothing moves, so the previous pose becomes the current one. */
+  hold(): void {
+    this.previous = this.current;
+    this.prevX = this.curX;
+  }
+
   renderX(alpha: number): number {
     return lerp(this.prevX, this.curX, clamp(alpha, 0, 1));
   }

@@ -18,6 +18,7 @@ export const GroundedState: PlayerState<PlayerContext> = {
     ctx.canCutJump = false;
     ctx.dropThroughId = null;
     ctx.dropThroughTimer = 0;
+    ctx.glideCharge = 0;
   },
 
   update(ctx, dt) {

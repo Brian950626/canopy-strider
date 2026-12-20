@@ -10,6 +10,7 @@ import physicsJson from './physics.config.json';
 import worldJson from './world.config.json';
 import biomesJson from './biomes.config.json';
 import renderJson from './render.config.json';
+import abilitiesJson from './abilities.config.json';
 
 export type PhysicsConfig = typeof physicsJson;
 export type LoopConfig = PhysicsConfig['loop'];
@@ -18,6 +19,10 @@ export type PlayerConfig = PhysicsConfig['player'];
 export type SwingConfig = PhysicsConfig['swing'];
 export type GrappleConfig = PhysicsConfig['grapple'];
 export type RopeConfig = PhysicsConfig['rope'];
+export type WindConfig = PhysicsConfig['wind'];
+
+export type AbilitiesConfig = typeof abilitiesJson;
+export type GlideConfig = AbilitiesConfig['glide'];
 
 export type WorldConfig = typeof worldJson;
 export type TrunkConfig = WorldConfig['trunk'];
@@ -30,12 +35,14 @@ export type BiomeConfig = BiomesConfig['biomes'][number];
 export type BiomePalette = BiomeConfig['palette'];
 
 export type RenderConfig = typeof renderJson;
+export type JuiceConfig = RenderConfig['juice'];
 
 export interface GameConfig {
   physics: PhysicsConfig;
   world: WorldConfig;
   biomes: BiomesConfig;
   render: RenderConfig;
+  abilities: AbilitiesConfig;
 }
 
 /** Which JSON file each top-level GameConfig key comes from (used by "Export config JSON"). */
@@ -44,10 +51,17 @@ export const CONFIG_FILES: Record<keyof GameConfig, string> = {
   world: 'src/config/world.config.json',
   biomes: 'src/config/biomes.config.json',
   render: 'src/config/render.config.json',
+  abilities: 'src/config/abilities.config.json',
 };
 
 export function createConfig(): GameConfig {
-  return structuredClone({ physics: physicsJson, world: worldJson, biomes: biomesJson, render: renderJson });
+  return structuredClone({
+    physics: physicsJson,
+    world: worldJson,
+    biomes: biomesJson,
+    render: renderJson,
+    abilities: abilitiesJson,
+  });
 }
 
 /** Palette of the biome that contains `altitude` (the highest `fromAltitude` not above it). */

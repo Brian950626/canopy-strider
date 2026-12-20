@@ -93,6 +93,27 @@ describe('VerletRope', () => {
     expect(end.y).toBeCloseTo(100, 9);
   });
 
+  it('holds its pose for a frozen step, so rendering stays still', () => {
+    const { rope } = makeRope({ segments: 4 });
+    rope.reset({ x: 0, y: 0 }, { x: 100, y: 0 }, 200);
+    rope.step(DT, { x: 0, y: 0 }, { x: 120, y: 30 }, GRAVITY);
+    rope.hold();
+    for (let i = 0; i < rope.pointCount; i++) expect(rope.point(i, 0)).toEqual(rope.point(i, 1));
+  });
+
+  it('keeps its Verlet momentum through a hold', () => {
+    const swingEnd = (i: number) => ({ x: 150 * Math.cos(i * 0.2), y: 150 * Math.sin(i * 0.2) });
+    const run = (withHold: boolean) => {
+      const { rope } = makeRope({ segments: 6 });
+      rope.reset({ x: 0, y: 0 }, swingEnd(0), 300); // slack, so the interior keeps momentum
+      for (let i = 1; i <= 5; i++) rope.step(DT, { x: 0, y: 0 }, swingEnd(i), GRAVITY);
+      if (withHold) rope.hold();
+      for (let i = 6; i <= 8; i++) rope.step(DT, { x: 0, y: 0 }, swingEnd(i), GRAVITY);
+      return Array.from({ length: rope.pointCount }, (_, i) => rope.point(i));
+    };
+    expect(run(true)).toEqual(run(false));
+  });
+
   it('rebuilds its particles when the segment setting changes', () => {
     const { rope, settings } = makeRope({ segments: 8 });
     rope.reset({ x: 0, y: 0 }, { x: 0, y: 160 }, 160);

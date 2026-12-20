@@ -6,16 +6,22 @@
  * which keeps all of the player's behaviour testable in Node.
  *
  * Call `update(dt, input, aim)` once per fixed step after `input.beginStep(dt)`.
+ * Gameplay moments are published on the optional EventBus ('player:state', 'grapple:hit')
+ * so effects such as hitstop and screen shake never reach into the player.
  */
+import type { EventBus } from '../../core/EventBus';
+import type { GameEvents } from '../../core/GameEvents';
 import type { InputReader } from '../../core/InputManager';
 import { lerp, type Vec2 } from '../../core/MathUtils';
 import type { CollisionSystem } from '../../physics/CollisionSystem';
 import { VerletRope } from '../../physics/VerletRope';
+import { CALM_WIND, type WindSampler } from '../../physics/WindField';
 import { pickAnchor, type AnchorPoint } from './Grapple';
 import type { PlayerBody, PlayerContext, PlayerSettings } from './PlayerContext';
 import { feetY, setFeetY } from './PlayerMotion';
 import { PlayerStateMachine, type PlayerStateId } from './PlayerStateMachine';
 import { AirborneState } from './states/AirborneState';
+import { GlidingState } from './states/GlidingState';
 import { GroundedState } from './states/GroundedState';
 import { SwingingState } from './states/SwingingState';
 
@@ -32,11 +38,22 @@ const IDLE_INPUT: InputReader = {
   axisY: () => 0,
 };
 
+export interface PlayerOptions {
+  /** Wind acting on the glider; calm when left out. */
+  wind?: WindSampler;
+  events?: EventBus<GameEvents>;
+}
+
 export class PlayerEntity {
   readonly fsm: PlayerStateMachine<PlayerContext>;
   private readonly ctx: PlayerContext;
 
-  constructor(settings: PlayerSettings, world: CollisionSystem, anchors: readonly AnchorPoint[]) {
+  constructor(
+    settings: PlayerSettings,
+    world: CollisionSystem,
+    anchors: readonly AnchorPoint[],
+    private readonly options: PlayerOptions = {},
+  ) {
     const body: PlayerBody = {
       pos: { x: 0, y: 0 },
       vel: { x: 0, y: 0 },
@@ -59,8 +76,16 @@ export class PlayerEntity {
       canCutJump: false,
       dropThroughId: null,
       dropThroughTimer: 0,
+      wind: options.wind ?? CALM_WIND,
+      time: 0,
+      glideCharge: 0,
     };
-    this.fsm = new PlayerStateMachine([GroundedState, AirborneState, SwingingState], this.ctx, 'airborne');
+    this.fsm = new PlayerStateMachine(
+      [GroundedState, AirborneState, SwingingState, GlidingState],
+      this.ctx,
+      'airborne',
+    );
+    this.fsm.onTransition = (from, to) => this.publish(from, to);
   }
 
   get body(): PlayerBody {
@@ -69,6 +94,11 @@ export class PlayerEntity {
 
   get state(): PlayerStateId {
     return this.fsm.current;
+  }
+
+  /** Simulation seconds; wind is sampled at this time. */
+  get time(): number {
+    return this.ctx.time;
   }
 
   get feetY(): number {
@@ -104,6 +134,7 @@ export class PlayerEntity {
     ctx.canCutJump = false;
     ctx.dropThroughId = null;
     ctx.dropThroughTimer = 0;
+    ctx.glideCharge = 0;
     body.vel.x = body.vel.y = 0;
     body.pos.x = world.clampX(x);
     setFeetY(this.ctx, feetYAt);
@@ -141,12 +172,31 @@ export class PlayerEntity {
         });
 
     this.fsm.update(dt);
+    ctx.time += dt;
 
     if (ctx.anchor) {
       ctx.aimTarget = null; // nothing to aim at while hooked
       ctx.rope.setLength(ctx.ropeLength);
       ctx.rope.step(dt, ctx.anchor, body.pos, settings.player.gravity * settings.rope.gravityScale);
     }
+  }
+
+  private publish(from: PlayerStateId, to: PlayerStateId): void {
+    const events = this.options.events;
+    if (!events) return;
+    events.emit('player:state', { from, to });
+    const { anchor, body } = this.ctx;
+    if (to === 'swinging' && anchor) {
+      events.emit('grapple:hit', { x: anchor.x, y: anchor.y, speed: Math.hypot(body.vel.x, body.vel.y) });
+    }
+  }
+
+  /** A frozen step (hitstop): keep the current pose for rendering, body and vine. */
+  hold(): void {
+    const { body, rope } = this.ctx;
+    body.prevPos.x = body.pos.x;
+    body.prevPos.y = body.pos.y;
+    if (this.ctx.anchor) rope.hold();
   }
 
   /** Body centre interpolated between the last two steps. */

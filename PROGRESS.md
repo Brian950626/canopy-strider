@@ -1,5 +1,47 @@
 # PROGRESS.md — 交接狀態紀錄
 
+## 里程碑 3：滑翔翼 + 風場 + 打擊手感（2026-12-20）
+
+### [已完成]
+- `src/entities/player/states/GlidingState.ts`：**在空中按住 Space 達 `glide.deployDelay`（0.12 s）就展開滑翔翼**，放開就收起。按住跳躍上升的途中不會展開（`canCutJump`）；用 Space 放開藤蔓並持續按住，會在還在上升時展開。延遲讓落地前才按的跳躍仍然算緩衝跳。
+  - 升力垂直於相對氣流（速度減去風），只「轉彎」不做功；大小 ∝ 空速 × 水平空速，所以**水平動能會被轉成高度**。用精確旋轉套用，不可能憑空加速。
+  - 阻力隱式求解。下降氣流陡於 `stallAngle`（25°）才逐漸加入 `stallDrag`：直直往下掉時像降落傘（約 270 px/s）。無輸入時收斂到約 6.6° 的穩定下滑（下滑比約 9.5）。
+  - `steerAccel`（150）小於巡航阻力，不能靠方向鍵在靜止空氣中爬升；反方向用 `turnAccel`（900）煞車迴轉。氣流為 0 時不計算，避免 NaN。
+  - 每個子步用對稱分割（半步位移 → 半步重力與轉向 → 升力與阻力 → 半步重力與轉向 → 半步位移）。若先加完整重力再旋轉，每步會憑空多出 ½(g·h)² 的動能，極端參數下可以在靜止空氣中一直爬升。轉向與煞車都以相對空氣的速度判斷，強側風下不能當引擎用；升力不會把爬升轉過垂直；展開與收起那一步照常移動，不會頓一幀。
+- `src/physics/WindField.ts`：Perlin 陣風（`baseX` 加上兩條隨時間漂移的雜訊）加上以種子生成的**上升熱氣柱**。氣柱每 `thermalSpacing` 一個，沿樹幹中心 ±`thermalSpread` 分布；柱心最強、邊緣 (1−u²)² 衰減、兩端 smoothstep 淡入淡出；強度隨雜訊脈動但不會變成下沉氣流；帶沿高度起伏的水平渦流；重疊時取最強而不是相加；渦流取各氣柱包絡的最大值並乘上脈動，所以整個風場連續。以模擬時間取樣（頓幀時一起凍結），重新生成樹時一併重建。目前只影響滑翔中的玩家。
+- `src/core/PerlinNoise.ts`（種子化 2D Perlin，值域 [−1, 1]、格點為 0、負座標正確）、`src/core/EventBus.ts`（型別安全的發布／訂閱）、`src/core/GameEvents.ts`（`player:state`、`grapple:hit`）
+- `src/rendering/JuicyEffects.ts`（純邏輯，可在 Node 測試）
+  - **頓幀**：`grapple:hit` 時凍結 `hitstopDuration`（0.06 s ≈ 4 個固定步），`hitstopCooldown` 內不重複凍結。凍結步完全不跑模擬，輸入留在佇列，並對玩家、繩子、鏡頭呼叫 `hold()` 讓畫面靜止、解凍時不會跳動。
+  - **螢幕微震動**：trauma 模型（命中加 `hitTrauma`，每秒衰減 `traumaDecay`），位移 = trauma² × `shakeMaxOffset` × Perlin 雜訊。只移動畫出來的世界，不影響模擬鏡頭和瞄準。
+  - **殘影拖尾**：速度超過 `trailMinSpeed` 時，每 `trailInterval` 記錄一次「上一步」位置（不會畫到角色前面），最多 `trailCount` 個，在 `trailLifetime` 內淡出；重生時清除。
+- `VerletRope`、`Camera`、`PlayerEntity` 新增 `hold()`；繩子另外存一份渲染用的上一步位置，凍結不會吃掉 Verlet 動量。
+- `src/rendering/PlayerRenderer.ts`：滑翔翼（帆布加支架，俯仰跟著飛行方向，上限 `glider.maxPitch`）、殘影剪影。`src/rendering/WindRenderer.ts`：風場除錯圖（熱氣柱色帶加箭頭格，只畫畫面內）。
+- `src/debug/DevPanel.ts`：新增 **Glide · abilities.config**、**Wind · physics.config**（含 `show wind` 開關）、**Juice · render.config**（含「Test hitstop + shake」按鈕）資料夾；Stats 增加 wind x／wind y。面板改成固定在視窗內、自己捲動，展開很多資料夾時也不會把整頁捲走。
+- 設定檔：新增 `src/config/abilities.config.json`（`glide`）；`physics.config.json` 加 `wind`；`render.config.json` 加 `glider`、`juice`、`wind`
+- Milestone 2 的修正：擺盪中只要出現「放開」邊緣就脫鉤（凍結期間放開又按下也不會漏）；共用的落地與下穿計時 `landFrom()`；空中狀態不再直接用 `world`
+- `main.ts`：dev 模式的 `window.__game` 另外提供 `wind`、`juice`、`events`
+- **測試**：204 個（新增 65 個）。全部先紅後綠；另外用突變驗證四個關鍵測試確實有效：`steerAccel` 改回 500 會被「不能無限爬升」抓到，`stallAngle` 設 0 會被「穩定前滑」抓到，拿掉擺盪進入時消耗跳躍緩衝會被「勾住前按的跳不會殘留」抓到；能量測試改成從巡航速度起飛後，才真正測得到能量注入的 bug（從高速起飛時，失速損失會把它蓋掉）。`tsc` strict 與 `vite build` 通過；`__game` 不在 production bundle。
+- **瀏覽器實測**（Playwright，WebGPU，60 fps，主控台 0 錯誤 0 警告）
+  - 勾中錨點時凍結 4 幀、trauma 0.42。
+  - 以 1394 px/s 擺盪時留下 4 個殘影。
+  - 同一個上升段放手點：輕點 Space 只爬升 +63 px，按住 Space 展開滑翔翼爬升 +184 px（審查修正後重測）。
+  - 在第一個熱氣柱中滑翔，2.4 秒內從高度 352 升到 654。
+  - DevPanel 展開所有資料夾、勾選 show wind 後，頁面捲動仍是 0（面板在自己內部捲動）。
+
+### [待驗證]（請在你自己的瀏覽器確認手感）
+- **擺盪接滑翔**：擺到上升段時按住 Space 放手，應該往上抬升、比直接放手高很多；之後放開 Space 就收翼下落
+- **熱氣流**：`?debug=true` → Wind → 勾 `show wind`，飛進淡色的熱氣柱並按住 Space，應該被往上帶；柱外會被陣風左右推
+- **頓幀與震動**：勾中錨點的瞬間應有一下短暫停格加微震；Juice → 「Test hitstop + shake」可以不用勾直接試；`hitstopDuration` 調成 0 就沒有停格
+- **滑翔手感（已決定，2026-12-20 試玩確認）**：維持目前的下滑比約 9.5、降落傘下沉約 270 px/s（`drag` 0.0012、`maxLift` 4200）
+- **頓幀期間的圍巾（刻意保留）**：凍結的 0.06 秒內圍巾仍會飄動。改用模擬時間驅動會讓高更新率螢幕上的圍巾一格一格地跳，所以沒改；若你覺得停格不夠「停」，告訴我
+- **按住跳躍自動開翼（已決定，2026-12-20 試玩確認）**：從地面跳起並一直按住 Space，過了頂點 0.12 s 就自動展開滑翔翼，維持這個行為
+
+### [下一步]
+- **單一職責任務：`DashingState` + 風之能量**（空中衝刺、能量條、冷卻），參數放 `abilities.config.json`，衝刺命中與起手接上 EventBus／JuicyEffects
+- 之後：讓風也輕微影響一般空中狀態與藤蔓、`BiomeManager`（海拔色票插值）、擠壓拉伸（JuicyEffects）、手把支援
+
+---
+
 ## 里程碑 2：玩家狀態機 + VerletRope 藤蔓擺盪（2026-12-20）
 
 ### [已完成]
@@ -30,7 +72,7 @@
 - **DevPanel 極值（已知、未修）**：站在平台上把 Player → height 一次加大超過 groundSnap（12 px）會穿過腳下平台；headRadius 大於身高一半時斗篷會畫成負高度。只影響除錯滑桿的極端值
 - **樹枝根部**：樹枝最內側埋在樹幹裡，沿樹枝往樹幹走會在樹幹前方掉下去（因為樹幹不是實體）
 
-### [下一步]
+### [下一步]（已於里程碑 3 完成）
 - **單一職責任務：`GlidingState` + `src/physics/WindField.ts`**（放開藤蔓後按住 Space 展開滑翔翼、柏林噪音陣風與上升熱氣流），參數加進新的 `src/config/abilities.config.json` 並在 DevPanel 開放
 - 之後：`DashingState`（風之能量衝刺）、手把支援（InputManager 已預留 `InputReader` 介面）、`JuicyEffects`（頓幀、擠壓拉伸）
 

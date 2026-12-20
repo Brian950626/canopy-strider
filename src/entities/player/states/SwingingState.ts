@@ -37,6 +37,8 @@ export const SwingingState: PlayerState<PlayerContext> = {
     if (!anchor) return;
     ctx.ropeLength = Math.max(Math.hypot(body.pos.x - anchor.x, body.pos.y - anchor.y), MIN_RADIUS);
     ctx.rope.reset(anchor, body.pos, ctx.ropeLength);
+    // A jump pressed before hooking must not fire later, when letting go on the swamp.
+    ctx.input.consumeBuffered('jump');
     ctx.coyoteTimer = 0;
     ctx.canCutJump = false;
     ctx.dropThroughId = null;
@@ -48,7 +50,8 @@ export const SwingingState: PlayerState<PlayerContext> = {
     if (!anchor) return 'airborne';
     const jumped = input.wasPressed('jump');
     if (jumped) input.consumeBuffered('jump');
-    if (jumped || !input.isDown('grapple')) return body.supportId === GROUND_ID ? 'grounded' : 'airborne';
+    // A release edge counts even if the button was pressed again in the same step.
+    if (jumped || input.wasReleased('grapple') || !input.isDown('grapple')) return body.supportId === GROUND_ID ? 'grounded' : 'airborne';
 
     const p = ctx.settings.player;
     const s = ctx.settings.swing;

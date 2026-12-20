@@ -22,6 +22,29 @@ export function setFeetY(ctx: PlayerContext, y: number): void {
   ctx.body.pos.y = y - ctx.settings.player.height / 2;
 }
 
+/**
+ * After moving through the air from feet position `before`: land on the first surface
+ * crossed (skipping a branch being dropped through) and tick the drop-through window.
+ * The window ticks after the test, so even a 0 s window skips the branch for one step.
+ * Returns true when the player landed (feet snapped, vertical speed zeroed).
+ */
+export function landFrom(ctx: PlayerContext, before: Vec2, dt: number): boolean {
+  const { body, world } = ctx;
+  const hit = world.landing(before, feetOf(ctx), ctx.dropThroughId ?? undefined);
+  if (ctx.dropThroughId !== null) {
+    ctx.dropThroughTimer -= dt;
+    if (ctx.dropThroughTimer <= 0) {
+      ctx.dropThroughId = null;
+      ctx.dropThroughTimer = 0;
+    }
+  }
+  if (!hit) return false;
+  setFeetY(ctx, hit.y);
+  body.vel.y = 0;
+  body.supportId = hit.id;
+  return true;
+}
+
 /** Move horizontally by `dx`, stopping dead at the edge of the swamp. */
 export function moveX(ctx: PlayerContext, dx: number): void {
   const { body, world } = ctx;

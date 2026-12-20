@@ -121,6 +121,15 @@ describe('Camera following a target', () => {
     expect(camera.renderX(0.5)).toBeCloseTo(camera.x / 2, 12);
   });
 
+  it('holds its pose for a frozen step, so rendering stays still', () => {
+    const { camera } = makeCamera(0, 0, 6, 0);
+    camera.setTarget(100, 300);
+    camera.update(DT);
+    camera.hold();
+    expect(camera.renderX(0)).toBe(camera.x);
+    expect(camera.renderAltitude(0)).toBe(camera.altitude);
+  });
+
   it('snaps to a position without interpolating', () => {
     const { camera } = makeCamera(0);
     camera.setPosition(250, 600);

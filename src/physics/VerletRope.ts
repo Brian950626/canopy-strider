@@ -22,9 +22,12 @@ const MAX_ITERATIONS = 100;
 export class VerletRope {
   private x = new Float64Array(0);
   private y = new Float64Array(0);
-  /** Positions at the start of the last step: Verlet velocity and render interpolation. */
+  /** Verlet previous positions (they carry the particles' velocity). */
   private px = new Float64Array(0);
   private py = new Float64Array(0);
+  /** Positions at the start of the last step, for render interpolation only. */
+  private rx = new Float64Array(0);
+  private ry = new Float64Array(0);
   private restLength = 0;
 
   constructor(private readonly settings: RopeSettings) {}
@@ -46,10 +49,12 @@ export class VerletRope {
     this.y = new Float64Array(n);
     this.px = new Float64Array(n);
     this.py = new Float64Array(n);
+    this.rx = new Float64Array(n);
+    this.ry = new Float64Array(n);
     for (let i = 0; i < n; i++) {
       const t = i / segments;
-      this.x[i] = this.px[i] = lerp(start.x, end.x, t);
-      this.y[i] = this.py[i] = lerp(start.y, end.y, t);
+      this.x[i] = this.px[i] = this.rx[i] = lerp(start.x, end.x, t);
+      this.y[i] = this.py[i] = this.ry[i] = lerp(start.y, end.y, t);
     }
     this.restLength = Math.max(length, 0);
   }
@@ -65,6 +70,8 @@ export class VerletRope {
       this.reset(n > 0 ? this.point(0) : start, n > 0 ? this.point(n - 1) : end, this.restLength);
     }
     const { x, y, px, py } = this;
+    this.rx.set(x);
+    this.ry.set(y);
     const last = x.length - 1;
     const segments = last;
 
@@ -118,10 +125,19 @@ export class VerletRope {
     }
   }
 
+  /**
+   * A frozen step (hitstop): the vine renders still. Only the render buffer changes, so the
+   * particles keep their Verlet velocity and the swing resumes exactly where it stopped.
+   */
+  hold(): void {
+    this.rx.set(this.x);
+    this.ry.set(this.y);
+  }
+
   /** Particle `i`, interpolated between the previous and current step by `alpha`. */
   point(i: number, alpha = 1, out: Vec2 = { x: 0, y: 0 }): Vec2 {
-    out.x = lerp(this.px[i]!, this.x[i]!, alpha);
-    out.y = lerp(this.py[i]!, this.y[i]!, alpha);
+    out.x = lerp(this.rx[i]!, this.x[i]!, alpha);
+    out.y = lerp(this.ry[i]!, this.y[i]!, alpha);
     return out;
   }
 

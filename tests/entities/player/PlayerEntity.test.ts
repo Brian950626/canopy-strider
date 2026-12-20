@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
-import { createConfig, type PhysicsConfig } from '../../../src/config';
+import { createConfig, type GlideConfig, type PhysicsConfig } from '../../../src/config';
+import { EventBus } from '../../../src/core/EventBus';
+import type { GameEvents } from '../../../src/core/GameEvents';
 import { InputManager } from '../../../src/core/InputManager';
 import type { Vec2 } from '../../../src/core/MathUtils';
 import type { AnchorPoint } from '../../../src/entities/player/Grapple';
 import { PlayerEntity } from '../../../src/entities/player/PlayerEntity';
-import { CollisionSystem, type CollisionSource } from '../../../src/physics/CollisionSystem';
+import { CollisionSystem, GROUND_ID, type CollisionSource } from '../../../src/physics/CollisionSystem';
+import type { WindSampler } from '../../../src/physics/WindField';
 
 const DT = 1 / 60;
 
@@ -13,18 +16,23 @@ const LEDGE = { id: 0, points: [{ x: 100, y: -300 }, { x: 400, y: -300 }], width
 /** Low flat branch, top edge at y = -60 from x = -500 to -100 (well under any tuned jump apex). */
 const LOW = { id: 1, points: [{ x: -500, y: -55 }, { x: -100, y: -55 }], widths: [10, 10] };
 
+type Settings = PhysicsConfig & { glide: GlideConfig };
+
 interface RigOptions {
   anchors?: AnchorPoint[];
   branches?: CollisionSource['branches'];
-  tweak?: (physics: PhysicsConfig) => void;
+  tweak?: (settings: Settings) => void;
+  wind?: WindSampler;
+  events?: EventBus<GameEvents>;
 }
 
 function rig(options: RigOptions = {}) {
-  const physics = createConfig().physics;
+  const config = createConfig();
+  const physics: Settings = { ...config.physics, glide: config.abilities.glide };
   options.tweak?.(physics);
   const input = new InputManager(physics.input);
   const world = new CollisionSystem({ groundY: 0, branches: options.branches ?? [LEDGE, LOW] }, { halfWidth: 2000 });
-  const player = new PlayerEntity(physics, world, options.anchors ?? []);
+  const player = new PlayerEntity(physics, world, options.anchors ?? [], { wind: options.wind, events: options.events });
   const aim: Vec2 = { x: 0, y: 0 };
   const step = (n = 1, each?: () => void) => {
     for (let i = 0; i < n; i++) {
@@ -440,6 +448,18 @@ describe('PlayerEntity swinging', () => {
     expect(r.player.body.vel.y).toBeCloseTo(before.y, 9);
   });
 
+  it('lets go when the button is released and pressed again inside one step', () => {
+    const r = rig({ anchors: [PIVOT] });
+    startSwing(r);
+    r.step(5);
+    r.input.release('grapple');
+    r.input.press('grapple');
+    r.step();
+    expect(r.player.state).toBe('airborne');
+    r.step();
+    expect(r.player.state).toBe('swinging'); // the new press hooks again
+  });
+
   it('lets go when jump is pressed', () => {
     const r = rig({ anchors: [PIVOT] });
     startSwing(r);
@@ -449,6 +469,16 @@ describe('PlayerEntity swinging', () => {
     expect(r.player.state).toBe('airborne');
   });
 
+  it('holds its pose and its vine for a frozen step', () => {
+    const r = rig({ anchors: [PIVOT] });
+    startSwing(r);
+    r.step(5);
+    r.player.hold();
+    expect(r.player.renderPosition(0)).toEqual(r.player.renderPosition(1));
+    const last = r.player.rope.pointCount - 1;
+    expect(r.player.rope.point(last, 0)).toEqual(r.player.rope.point(last, 1));
+  });
+
   it('drags its vine between the anchor and its hand', () => {
     const r = rig({ anchors: [PIVOT] });
     startSwing(r);
@@ -456,5 +486,289 @@ describe('PlayerEntity swinging', () => {
     const rope = r.player.rope;
     expect(rope.point(0)).toEqual({ x: PIVOT.x, y: PIVOT.y });
     expect(rope.point(rope.pointCount - 1)).toEqual({ x: r.player.body.pos.x, y: r.player.body.pos.y });
+  });
+});
+
+/** Steps of holding jump while falling before the glider opens. */
+function deploySteps(r: ReturnType<typeof rig>): number {
+  return Math.ceil(r.physics.glide.deployDelay / DT - 1e-9);
+}
+
+/** Spawn high in the air at rest, hold jump and open the glider. */
+function startGlide(r: ReturnType<typeof rig>, x = 0, feetY = -3000): void {
+  r.player.spawn(x, feetY);
+  r.input.press('jump');
+  r.step(deploySteps(r));
+  expect(r.player.state).toBe('gliding');
+}
+
+const UPDRAFT: WindSampler = {
+  sample: (_x, _y, _t, out = { x: 0, y: 0 }) => {
+    out.x = 0;
+    out.y = -600;
+    return out;
+  },
+};
+
+describe('PlayerEntity gliding', () => {
+  it('opens the glider after jump is held for deployDelay while falling', () => {
+    const r = rig();
+    r.player.spawn(0, -3000);
+    r.input.press('jump');
+    r.step(deploySteps(r) - 1);
+    expect(r.player.state).toBe('airborne');
+    r.step();
+    expect(r.player.state).toBe('gliding');
+  });
+
+  it('does not open while a held jump is still rising, only after the apex', () => {
+    const r = rig();
+    r.player.spawn(0, 0);
+    r.input.press('jump');
+    let openedWhileRising = false;
+    let opened = false;
+    r.step(60, () => {
+      if (r.player.state !== 'gliding') return;
+      opened = true;
+      if (r.player.body.vel.y < 0) openedWhileRising = true;
+    });
+    expect(openedWhileRising).toBe(false);
+    expect(opened).toBe(true);
+  });
+
+  it('opens while still rising after letting go of the vine with jump held', () => {
+    const r = rig({ anchors: [PIVOT] });
+    startSwing(r);
+    // Swing through the bottom until the player rises fast on the far side (up to ~775 px/s
+    // for this pendulum), so it is still rising after the deploy delay.
+    for (let i = 0; i < 120 && !(r.player.body.pos.x > 0 && r.player.body.vel.y < -650); i++) r.step();
+    expect(r.player.body.vel.y).toBeLessThan(-650);
+    r.input.press('jump'); // lets go of the vine, and stays held
+    r.step();
+    expect(r.player.state).toBe('airborne');
+    r.step(deploySteps(r));
+    expect(r.player.state).toBe('gliding');
+    expect(r.player.body.vel.y).toBeLessThan(0);
+  });
+
+  it('folds the glider when jump is released', () => {
+    const r = rig();
+    startGlide(r);
+    r.input.release('jump');
+    r.step();
+    expect(r.player.state).toBe('airborne');
+  });
+
+  it('sinks like a parachute when it has no forward speed', () => {
+    const r = rig();
+    startGlide(r);
+    r.step(120);
+    const g = r.physics.glide;
+    const terminal = Math.sqrt((r.physics.player.gravity * g.gravityScale) / (g.drag + g.stallDrag));
+    expect(r.player.body.vel.y).toBeGreaterThan(terminal * 0.9);
+    expect(r.player.body.vel.y).toBeLessThan(terminal * 1.1);
+  });
+
+  it('settles into a shallow forward glide with no input', () => {
+    const r = rig();
+    startGlide(r, -1900);
+    r.player.body.vel.x = 500;
+    r.player.body.vel.y = 0;
+    r.step(240); // let the speed/height oscillation die down
+    let vx = 0;
+    let vy = 0;
+    r.step(120, () => {
+      vx += r.player.body.vel.x / 120;
+      vy += r.player.body.vel.y / 120;
+    });
+    expect(r.player.state).toBe('gliding');
+    expect(vx).toBeGreaterThan(300);
+    expect(vy).toBeGreaterThan(0);
+    expect(vy / vx).toBeLessThan(0.25); // glide ratio better than 4:1
+  });
+
+  it('cannot climb for ever by holding forward in still air', () => {
+    const r = rig();
+    startGlide(r, -1900);
+    r.player.body.vel.x = 500;
+    r.player.body.vel.y = 0;
+    const startFeet = r.player.feetY;
+    r.input.press('right');
+    r.step(360);
+    expect(r.player.body.pos.x).toBeLessThan(2000); // never stopped by the edge of the swamp
+    expect(r.player.feetY).toBeGreaterThan(startFeet);
+  });
+
+  it('turns horizontal speed into height', () => {
+    const r = rig();
+    startGlide(r);
+    r.player.body.vel.x = 1200;
+    r.player.body.vel.y = 0;
+    const startFeet = r.player.feetY;
+    let highest = startFeet;
+    r.step(60, () => (highest = Math.min(highest, r.player.feetY)));
+    expect(startFeet - highest).toBeGreaterThan(40);
+    expect(r.player.body.vel.x).toBeLessThan(1200);
+  });
+
+  it('rises in an updraft', () => {
+    const r = rig({ wind: UPDRAFT });
+    startGlide(r);
+    const startFeet = r.player.feetY;
+    r.step(120);
+    expect(r.player.feetY).toBeLessThan(startFeet - 100);
+  });
+
+  it('lands on a branch it glides onto', () => {
+    const r = rig();
+    startGlide(r, 250, -400);
+    r.step(60);
+    expect(r.player.state).toBe('grounded');
+    expect(r.player.feetY).toBeCloseTo(-310, 9);
+  });
+
+  it('can hook an anchor while gliding', () => {
+    const r = rig({ anchors: [PIVOT] });
+    startGlide(r, -300, -900);
+    r.setAim(PIVOT.x, PIVOT.y);
+    r.input.press('grapple');
+    r.step();
+    expect(r.player.state).toBe('swinging');
+  });
+
+  it('forgets coyote time once the glider opens', () => {
+    // Space is already held when the player walks off the ledge, so no jump is buffered.
+    const r = rig({
+      tweak: (p) => {
+        p.player.coyoteTime = 1;
+        p.input.bufferTime = 0;
+      },
+    });
+    r.player.spawn(390, -312);
+    r.input.press('jump');
+    r.step(5);
+    expect(r.player.state).toBe('grounded');
+    r.input.press('right');
+    for (let i = 0; i < 30 && r.player.state === 'grounded'; i++) r.step();
+    r.input.release('right');
+    r.step(deploySteps(r) + 10);
+    expect(r.player.state).toBe('gliding');
+    r.input.release('jump');
+    r.step();
+    r.input.press('jump');
+    r.step();
+    expect(r.player.body.vel.y).toBeGreaterThan(0);
+  });
+});
+
+describe('PlayerEntity events', () => {
+  it('emits grapple:hit once when the vine hooks an anchor', () => {
+    const events = new EventBus<GameEvents>();
+    const hits: GameEvents['grapple:hit'][] = [];
+    events.on('grapple:hit', (e) => hits.push(e));
+    const r = rig({ anchors: [PIVOT], events });
+    startSwing(r);
+    r.step(10);
+    expect(hits).toHaveLength(1);
+    expect(hits[0]).toMatchObject({ x: PIVOT.x, y: PIVOT.y });
+  });
+
+  it('emits player:state on every transition', () => {
+    const events = new EventBus<GameEvents>();
+    const seen: string[] = [];
+    events.on('player:state', (e) => seen.push(`${e.from}->${e.to}`));
+    const r = rig({ events });
+    r.player.spawn(0, -100);
+    r.step(60);
+    expect(seen).toContain('airborne->grounded');
+  });
+});
+
+/** Mechanical energy per unit mass: kinetic plus potential (altitude = -y). */
+function energy(r: ReturnType<typeof rig>): number {
+  const { vel } = r.player.body;
+  return 0.5 * (vel.x * vel.x + vel.y * vel.y) + r.physics.player.gravity * -r.player.feetY;
+}
+
+describe('PlayerEntity gliding, review fixes', () => {
+  it('never gains energy in still air, even with extreme lift and one substep', () => {
+    const r = rig({
+      tweak: (p) => {
+        p.glide.substeps = 1;
+        p.glide.liftCoefficient = 0.05;
+        p.glide.maxLift = 20000;
+      },
+    });
+    startGlide(r, -1900);
+    // Start at this wing's cruise speed: a faster start stalls and bleeds energy, hiding any gain.
+    const g = r.physics.glide;
+    r.player.body.vel.x = Math.sqrt((r.physics.player.gravity * g.gravityScale) / g.liftCoefficient);
+    r.player.body.vel.y = 0;
+    const start = energy(r);
+    r.step(600);
+    expect(r.player.state).toBe('gliding');
+    expect(energy(r)).toBeLessThan(start);
+  });
+
+  it('cannot climb by steering against a steady side wind', () => {
+    const SIDE_WIND: WindSampler = {
+      sample: (_x, _y, _t, out = { x: 0, y: 0 }) => {
+        out.x = 600;
+        out.y = 0;
+        return out;
+      },
+    };
+    const r = rig({ wind: SIDE_WIND });
+    startGlide(r, -1900);
+    const startFeet = r.player.feetY;
+    r.input.press('left');
+    r.step(240);
+    expect(r.player.body.pos.x).toBeLessThan(2000); // never pinned by the edge of the swamp
+    expect(r.player.feetY).toBeGreaterThan(startFeet);
+  });
+
+  it('keeps moving on the step the glider opens', () => {
+    const r = rig();
+    r.player.spawn(-1500, -3000);
+    r.player.body.vel.x = 800;
+    r.input.press('jump');
+    r.step(deploySteps(r) - 1);
+    expect(r.player.state).toBe('airborne');
+    const x = r.player.body.pos.x;
+    r.step();
+    expect(r.player.state).toBe('gliding');
+    expect(r.player.body.pos.x - x).toBeGreaterThan(5);
+  });
+
+  it('keeps moving on the step the glider folds', () => {
+    const r = rig();
+    startGlide(r, -1500);
+    r.player.body.vel.x = 800;
+    r.input.release('jump');
+    const x = r.player.body.pos.x;
+    r.step();
+    expect(r.player.state).toBe('airborne');
+    expect(r.player.body.pos.x - x).toBeGreaterThan(5);
+  });
+
+  it('forgets a jump pressed just before the vine hooked', () => {
+    const r = rig({ anchors: [HIGH] });
+    r.player.spawn(0, -1); // a pixel above the swamp, under HIGH
+    r.setAim(HIGH.x, HIGH.y);
+    r.input.press('jump');
+    r.input.release('jump'); // buffered: no coyote time in mid-air
+    r.step();
+    r.input.press('grapple');
+    r.step();
+    expect(r.player.state).toBe('swinging');
+    r.input.press('down'); // reel out until the feet touch the swamp
+    for (let i = 0; i < 3 && r.player.body.supportId !== GROUND_ID; i++) r.step();
+    expect(r.player.body.supportId).toBe(GROUND_ID);
+    r.input.release('down');
+    r.input.release('grapple');
+    r.step();
+    expect(r.player.state).toBe('grounded');
+    r.step(); // still inside bufferTime of the old press
+    expect(r.player.body.vel.y).toBeGreaterThanOrEqual(0);
   });
 });

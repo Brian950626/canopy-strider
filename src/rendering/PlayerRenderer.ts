@@ -1,14 +1,16 @@
 /**
- * Draws the wind-walker, its grapple vine and the aim reticle with PixiJS v8 Graphics.
+ * Draws the wind-walker, its glider, grapple vine, afterimages and the aim reticle with
+ * PixiJS v8 Graphics.
  *
- * The body shape is rebuilt only when its style or size changes (rebuild()); each frame
- * only moves it and redraws the few dynamic lines (vine, scarf, reticle), all at the
- * interpolated render position so they stay smooth on high refresh rate displays.
+ * The body and glider shapes are rebuilt only when their style or size changes (rebuild());
+ * each frame only moves them and redraws the few dynamic lines (vine, scarf, reticle,
+ * ghosts), all at the interpolated render position so they stay smooth at any refresh rate.
  */
 import { Container, Graphics } from 'pixi.js';
 import type { GrappleConfig, PlayerConfig, RenderConfig } from '../config';
 import type { Vec2 } from '../core/MathUtils';
 import type { PlayerEntity } from '../entities/player/PlayerEntity';
+import type { Ghost } from './JuicyEffects';
 
 export interface PlayerRenderSettings {
   player: Pick<PlayerConfig, 'width' | 'height'>;
@@ -23,6 +25,8 @@ export class PlayerRenderer {
   private readonly figure = new Container({ label: 'figure' });
   private readonly scarfLayer = new Graphics({ label: 'scarf' });
   private readonly bodyLayer = new Graphics({ label: 'body' });
+  private readonly gliderLayer = new Graphics({ label: 'glider' });
+  private readonly trailLayer = new Graphics({ label: 'afterimages' });
   private readonly aimLayer = new Graphics({ label: 'aim' });
   private readonly scratch: Vec2 = { x: 0, y: 0 };
 
@@ -30,9 +34,9 @@ export class PlayerRenderer {
     private readonly style: RenderConfig,
     private readonly settings: PlayerRenderSettings,
   ) {
-    this.figure.addChild(this.scarfLayer, this.bodyLayer);
-    // The vine is drawn over the figure so it visibly ends in the player's hands.
-    this.view.addChild(this.rangeLayer, this.figure, this.ropeLayer, this.aimLayer);
+    this.figure.addChild(this.scarfLayer, this.bodyLayer, this.gliderLayer);
+    // Afterimages sit behind the figure; the vine is drawn over it so it ends in the hands.
+    this.view.addChild(this.rangeLayer, this.trailLayer, this.figure, this.ropeLayer, this.aimLayer);
     this.rebuild();
   }
 
@@ -51,14 +55,40 @@ export class PlayerRenderer {
     g.circle(0, headY, s.headRadius * 1.15).fill(s.cloak);
     g.circle(s.headRadius * 0.25, headY + s.headRadius * 0.1, s.headRadius * 0.8).fill(s.skin);
     g.circle(s.headRadius * 0.55, headY, s.headRadius * 0.16).fill(s.eye);
+    this.rebuildGlider();
   }
 
-  render(entity: PlayerEntity, alpha: number, time: number): void {
+  /** Canopy above the head with two struts down to the shoulders, in figure space. */
+  private rebuildGlider(): void {
+    const s = this.style.glider;
+    const g = this.gliderLayer;
+    const half = s.span / 2;
+    const base = -this.settings.player.height / 2 - s.lift;
+    const shoulderY = -this.settings.player.height / 2 + this.style.player.headRadius * 2;
+    g.clear();
+    g.moveTo(-half, base).quadraticCurveTo(0, base - s.depth * 2, half, base).quadraticCurveTo(0, base - s.depth * 0.6, -half, base);
+    g.fill(s.canopy);
+    g.moveTo(0, base - s.depth * 0.6).quadraticCurveTo(half * 0.5, base - s.depth * 0.9, half, base).quadraticCurveTo(half * 0.5, base - s.depth * 0.5, 0, base - s.depth * 0.6);
+    g.fill(s.canopyShade);
+    g.moveTo(-half * 0.8, base).lineTo(0, shoulderY).lineTo(half * 0.8, base);
+    g.stroke({ width: s.strutWidth, color: s.strut, cap: 'round', join: 'round' });
+  }
+
+  render(entity: PlayerEntity, alpha: number, time: number, ghosts: readonly Ghost[] = []): void {
     const pos = entity.renderPosition(alpha, this.scratch);
     const { vel, facing } = entity.body;
 
     this.figure.position.set(pos.x, pos.y);
     this.figure.scale.x = facing;
+    const gliding = entity.state === 'gliding';
+    this.gliderLayer.visible = gliding;
+    // Pitch the canopy with the flight path (mirrored figure space, so |vx|), within maxPitch:
+    // rising straight up in a thermal must not stand the wing on its side.
+    if (gliding) {
+      const max = this.style.glider.maxPitch;
+      this.gliderLayer.rotation = Math.max(-max, Math.min(max, Math.atan2(vel.y, Math.abs(vel.x))));
+    }
+    this.drawTrail(ghosts);
     this.drawScarf(vel, facing, time);
     this.drawRange(pos, entity);
     this.drawVine(entity, alpha);
@@ -67,6 +97,24 @@ export class PlayerRenderer {
 
   destroy(): void {
     this.view.destroy({ children: true });
+  }
+
+  private drawTrail(ghosts: readonly Ghost[]): void {
+    const g = this.trailLayer;
+    g.clear();
+    const j = this.style.juice;
+    if (ghosts.length === 0 || j.trailLifetime <= 0) return;
+    const { width, height } = this.settings.player;
+    const head = this.style.player.headRadius;
+    for (const ghost of ghosts) {
+      const fade = 1 - ghost.age / j.trailLifetime;
+      if (fade <= 0) continue;
+      const alpha = j.trailAlpha * fade;
+      g.roundRect(ghost.x - width / 2, ghost.y - height / 2 + head, width, height - head, this.style.player.cornerRadius);
+      g.fill({ color: this.style.player.cloak, alpha });
+      g.circle(ghost.x, ghost.y - height / 2 + head, head * 1.15);
+      g.fill({ color: this.style.player.cloak, alpha });
+    }
   }
 
   private drawScarf(vel: Vec2, facing: -1 | 1, time: number): void {

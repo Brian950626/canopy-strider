@@ -13,6 +13,7 @@ export interface DebugState {
   showAnchors: boolean;
   autoPan: boolean;
   cameraFollow: boolean;
+  showWind: boolean;
   jumpAltitude: number;
 }
 
@@ -31,6 +32,8 @@ export interface LoopStats {
   playerSpeed: number;
   playerAltitude: number;
   ropeLength: number;
+  windX: number;
+  windY: number;
 }
 
 export interface DevPanelHooks {
@@ -47,6 +50,11 @@ export interface DevPanelHooks {
   onRespawn(): void;
   /** Player size or colours changed: rebuild its drawing. */
   onPlayerLookChanged(): void;
+  /** Wind settings changed: re-place the thermals. */
+  onWindChanged(): void;
+  onShowWindChanged(visible: boolean): void;
+  /** Fire a grapple hit's hitstop and shake, to tune them without hooking. */
+  onTestJuice(): void;
 }
 
 type Range = readonly [min: number, max: number, step?: number];
@@ -143,6 +151,59 @@ const ROPE_RANGES: Record<string, Range> = {
   straightenFrom: [0.5, 1, 0.005],
 };
 
+const GLIDE_RANGES: Record<string, Range> = {
+  liftCoefficient: [0, 0.05, 0.0002],
+  maxLift: [0, 20000, 100],
+  drag: [0, 0.01, 0.0001],
+  stallDrag: [0, 0.2, 0.001],
+  stallAngle: [0, 89, 1],
+  steerAccel: [0, 3000, 10],
+  turnAccel: [0, 5000, 10],
+  deployDelay: [0, 0.5, 0.01],
+  gravityScale: [0, 3, 0.05],
+  substeps: [1, 16, 1],
+};
+
+const WIND_RANGES: Record<string, Range> = {
+  baseX: [-600, 600, 5],
+  gustStrength: [0, 800, 5],
+  gustScale: [0.0001, 0.01, 0.0001],
+  gustSpeed: [0, 3, 0.01],
+  gustVertical: [0, 1, 0.01],
+  thermalStartAltitude: [0, MAX_ALTITUDE, 10],
+  thermalSpacing: [100, 4000, 10],
+  thermalSpread: [0, 2000, 10],
+  thermalRadiusMin: [10, 600, 5],
+  thermalRadiusMax: [10, 600, 5],
+  thermalHeightMin: [50, 4000, 10],
+  thermalHeightMax: [50, 4000, 10],
+  thermalStrengthMin: [0, 2000, 10],
+  thermalStrengthMax: [0, 2000, 10],
+  thermalEdgeFade: [0, 0.5, 0.01],
+  thermalPulse: [0, 2, 0.01],
+  thermalPulseSpeed: [0, 5, 0.05],
+  swirlStrength: [0, 600, 5],
+  swirlWavelength: [20, 2000, 10],
+  swirlSpeed: [0, 10, 0.1],
+};
+
+const JUICE_RANGES: Record<string, Range> = {
+  hitstopDuration: [0, 0.3, 0.005],
+  hitstopCooldown: [0, 2, 0.01],
+  hitTrauma: [0, 1, 0.01],
+  traumaDecay: [0, 10, 0.05],
+  shakeMaxOffset: [0, 60, 0.5],
+  shakeFrequency: [0, 80, 0.5],
+  trailInterval: [0.005, 0.3, 0.005],
+  trailCount: [0, 30, 1],
+  trailLifetime: [0, 2, 0.01],
+  trailMinSpeed: [0, 3000, 10],
+  trailAlpha: [0, 1, 0.01],
+};
+
+/** render.config sections with their own DevPanel folder instead of Render style. */
+const OWN_FOLDER_SECTIONS = new Set(['juice']);
+
 /** The two values tuned most while playing; shown first and not repeated in their folders. */
 const FEEL_KEYS = { swing: 'tension', player: 'coyoteTime' } as const;
 
@@ -179,6 +240,20 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     shadeWidth: [0, 16, 0.5],
     alpha: ALPHA,
   },
+  glider: {
+    span: [10, 200, 1],
+    depth: [2, 60, 1],
+    lift: [0, 100, 1],
+    strutWidth: [0, 6, 0.5],
+    maxPitch: [0, 1.2, 0.01],
+  },
+  wind: {
+    gridSpacing: [30, 600, 10],
+    arrowScale: [0, 2, 0.01],
+    arrowWidth: [0.5, 6, 0.5],
+    alpha: ALPHA,
+    thermalAlpha: ALPHA,
+  },
   aim: {
     radius: [2, 60, 0.5],
     width: [0, 10, 0.5],
@@ -212,6 +287,10 @@ export class DevPanel {
     private readonly hooks: DevPanelHooks,
   ) {
     this.pane = new Pane({ title: 'DevPanel  [ ~ ]' });
+    // With folders open the panel is taller than the window. Scroll inside the panel, never
+    // the page: focusing a control below the fold would otherwise scroll the game canvas away.
+    const wrapper = this.pane.element.parentElement;
+    if (wrapper) Object.assign(wrapper.style, { position: 'fixed', maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' });
     this.setHidden(!DevPanel.requestedByUrl());
 
     this.buildStats();
@@ -220,6 +299,9 @@ export class DevPanel {
     this.buildCamera();
     this.buildPlayer();
     this.buildSwing();
+    this.buildGlide();
+    this.buildWind();
+    this.buildJuice();
     this.buildTree();
     this.buildPalette();
     this.buildRenderStyle();
@@ -276,6 +358,8 @@ export class DevPanel {
     f.addBinding(this.stats, 'playerSpeed', { ...ro, label: 'speed px/s', format: (v: number) => v.toFixed(0) });
     f.addBinding(this.stats, 'playerAltitude', { ...ro, label: 'player alt', format: (v: number) => v.toFixed(0) });
     f.addBinding(this.stats, 'ropeLength', { ...ro, label: 'vine length', format: (v: number) => v.toFixed(0) });
+    f.addBinding(this.stats, 'windX', { ...ro, label: 'wind x', format: (v: number) => v.toFixed(0) });
+    f.addBinding(this.stats, 'windY', { ...ro, label: 'wind y (-up)', format: (v: number) => v.toFixed(0) });
   }
 
   /** The values asked for most while tuning the swing, at the top of the panel. */
@@ -370,9 +454,27 @@ export class DevPanel {
     }
   }
 
+  private buildGlide(): void {
+    const f = this.pane.addFolder({ title: 'Glide · abilities.config', expanded: false });
+    bindValues(f, this.config.abilities.glide, GLIDE_RANGES, noop);
+  }
+
+  private buildWind(): void {
+    const f = this.pane.addFolder({ title: 'Wind · physics.config', expanded: false });
+    f.addBinding(this.debug, 'showWind', { label: 'show wind' }).on('change', (ev) => this.hooks.onShowWindChanged(ev.value));
+    bindValues(f, this.config.physics.wind, WIND_RANGES, () => this.hooks.onWindChanged());
+  }
+
+  private buildJuice(): void {
+    const f = this.pane.addFolder({ title: 'Juice · render.config', expanded: false });
+    f.addButton({ title: 'Test hitstop + shake' }).on('click', () => this.hooks.onTestJuice());
+    bindValues(f, this.config.render.juice, JUICE_RANGES, noop);
+  }
+
   private buildRenderStyle(): void {
     const f = this.pane.addFolder({ title: 'Render style · render.config', expanded: false });
     for (const [section, values] of Object.entries(this.config.render)) {
+      if (OWN_FOLDER_SECTIONS.has(section)) continue;
       const onChange =
         section === 'display' ? () => this.hooks.onDisplayChanged() : () => this.hooks.onVisualsChanged();
       bindValues(f.addFolder({ title: section, expanded: false }), values, RENDER_RANGES[section] ?? {}, onChange);

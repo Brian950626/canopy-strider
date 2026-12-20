@@ -49,5 +49,27 @@
     "damping": 0.98,
     "gravityScale": 1,
     "straightenFrom": 0.97
+  },
+  "wind": {
+    "baseX": 0,
+    "gustStrength": 160,
+    "gustScale": 0.0015,
+    "gustSpeed": 0.25,
+    "gustVertical": 0.35,
+    "thermalStartAltitude": 0,
+    "thermalSpacing": 900,
+    "thermalSpread": 450,
+    "thermalRadiusMin": 90,
+    "thermalRadiusMax": 170,
+    "thermalHeightMin": 500,
+    "thermalHeightMax": 1100,
+    "thermalStrengthMin": 300,
+    "thermalStrengthMax": 650,
+    "thermalEdgeFade": 0.15,
+    "thermalPulse": 0.35,
+    "thermalPulseSpeed": 0.6,
+    "swirlStrength": 120,
+    "swirlWavelength": 260,
+    "swirlSpeed": 1.5
   }
 }

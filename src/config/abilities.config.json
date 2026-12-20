@@ -1,0 +1,14 @@
+{
+  "glide": {
+    "liftCoefficient": 0.0104,
+    "maxLift": 4200,
+    "drag": 0.0012,
+    "stallDrag": 0.035,
+    "stallAngle": 25,
+    "steerAccel": 150,
+    "turnAccel": 900,
+    "deployDelay": 0.12,
+    "gravityScale": 1,
+    "substeps": 4
+  }
+}
