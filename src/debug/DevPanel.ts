@@ -322,6 +322,16 @@ const WEATHER_RANGES: Record<string, Record<string, Range>> = {
     lightningThreshold: ALPHA,
     rainDensity: ALPHA,
     sheenAlpha: ALPHA,
+    // Lightning on the player (Milestone 6).
+    hitRadius: [0, 300, 1], // 0 = lightning never hits
+    coverHeight: [0, 1000, 5],
+    knockbackSpeed: [0, 1500, 10],
+    knockbackLift: [0, 1500, 10],
+    stunTime: [0, 2, 0.01],
+    energyCost: [0, 200, 1],
+    rechargeDelay: [0, 5, 0.05],
+    hitHitstop: [0, 0.3, 0.005],
+    hitTrauma: ALPHA,
   },
   gustWarning: { lead: [0, 3, 0.05], sensitivity: [0, 0.02, 0.0005], maxTilt: [0, 1.5, 0.01] },
 };

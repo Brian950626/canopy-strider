@@ -20,7 +20,16 @@
     "warningTime": 1.2,
     "flashTime": 0.18,
     "strikeTrauma": 0.6,
-    "sheenAlpha": 0.35
+    "sheenAlpha": 0.35,
+    "hitRadius": 60,
+    "coverHeight": 380,
+    "knockbackSpeed": 480,
+    "knockbackLift": 560,
+    "stunTime": 0.35,
+    "energyCost": 50,
+    "rechargeDelay": 1.5,
+    "hitHitstop": 0.08,
+    "hitTrauma": 0.5
   },
   "gustWarning": {
     "lead": 0.8,

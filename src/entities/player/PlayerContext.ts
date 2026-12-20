@@ -79,4 +79,6 @@ export interface PlayerContext {
   landing: { speed: number; fromDash: boolean } | null;
   /** Footing: 1 dry; lower when wet (WeatherSystem.grip) scales ground acceleration and braking. */
   grip: number;
+  /** Seconds left of a lightning stun; the states read an idle input until it runs out. */
+  stunTimer: number;
 }

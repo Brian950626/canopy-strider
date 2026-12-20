@@ -29,6 +29,8 @@ import { SwingingState } from './states/SwingingState';
 
 /** Spawn test: feet within this many px of a surface count as standing on it. */
 const SPAWN_SNAP = 0.5;
+/** Absorbs float error so a stun of n fixed steps lasts exactly n steps. */
+const STUN_EPSILON = 1e-9;
 
 const IDLE_INPUT: InputReader = {
   isDown: () => false,
@@ -90,6 +92,7 @@ export class PlayerEntity {
       extraAirDashes: 0,
       landing: null,
       grip: 1,
+      stunTimer: 0,
     };
     this.fsm = new PlayerStateMachine(
       [GroundedState, AirborneState, SwingingState, GlidingState, DashingState],
@@ -177,6 +180,7 @@ export class PlayerEntity {
     ctx.airDashesLeft = airDashAllowance(ctx);
     ctx.dashTimer = 0;
     ctx.landing = null;
+    ctx.stunTimer = 0;
     body.vel.x = body.vel.y = 0;
     body.pos.x = world.clampX(x);
     setFeetY(this.ctx, feetYAt);
@@ -196,16 +200,44 @@ export class PlayerEntity {
     this.spawn(this.ctx.body.pos.x, this.feetY);
   }
 
+  /** True while a lightning stun ignores the controls. */
+  get stunned(): boolean {
+    return this.ctx.stunTimer > 0;
+  }
+
+  /**
+   * Thrown by a lightning strike: off the vine, glider folded, dash cut, flung at (vx, vy)
+   * and stunned for `stun` seconds, so the throw is not cancelled by the very next input.
+   */
+  knockback(vx: number, vy: number, stun: number): void {
+    const ctx = this.ctx;
+    ctx.coyoteTimer = 0;
+    ctx.canCutJump = false;
+    ctx.glideCharge = 0;
+    ctx.dashTimer = 0;
+    // Now, not at the next update: hitstop freezes the steps right after a hit.
+    ctx.aimTarget = null;
+    ctx.dropThroughId = null; // thrown clear: it lands on that branch again
+    ctx.dropThroughTimer = 0;
+    if (this.fsm.current !== 'airborne') this.fsm.set('airborne'); // exits drop the vine and glider
+    ctx.body.supportId = null;
+    ctx.body.vel.x = vx;
+    ctx.body.vel.y = vy;
+    ctx.stunTimer = Math.max(ctx.stunTimer, stun, 0);
+  }
+
   update(dt: number, input: InputReader, aim: Vec2): void {
     const ctx = this.ctx;
     const { body, settings } = ctx;
-    ctx.input = input;
+    // Stunned: the states see no buttons held at all, and the real presses stay unspent.
+    ctx.input = ctx.stunTimer > 0 ? IDLE_INPUT : input;
     ctx.aim.x = aim.x;
     ctx.aim.y = aim.y;
     body.prevPos.x = body.pos.x;
     body.prevPos.y = body.pos.y;
 
-    ctx.aimTarget = ctx.anchor
+    // Nothing to aim at while hooked, or while stunned (the reticle would promise a hook).
+    ctx.aimTarget = ctx.anchor || ctx.stunTimer > 0
       ? null
       : pickAnchor(ctx.anchors, body.pos, ctx.aim, {
           maxRange: settings.grapple.maxRange,
@@ -215,6 +247,7 @@ export class PlayerEntity {
 
     this.fsm.update(dt);
     ctx.time += dt;
+    if (ctx.stunTimer > 0) ctx.stunTimer = ctx.stunTimer - dt <= STUN_EPSILON ? 0 : ctx.stunTimer - dt;
     this.updateEnergy(dt);
 
     if (ctx.anchor) {

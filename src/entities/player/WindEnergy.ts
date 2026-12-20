@@ -27,6 +27,8 @@ export class WindEnergy {
   private cooldownLeft = 0;
   private armed = true;
   private outside = 0;
+  /** Seconds left with every recharge off (after a lightning hit). */
+  private pauseLeft = 0;
 
   constructor(private readonly settings: EnergyConfig) {
     this.amount = Math.max(settings.max, 0);
@@ -61,11 +63,27 @@ export class WindEnergy {
     return true;
   }
 
-  /** Add energy up to max; returns how much was really added (never negative). */
+  /** Add energy up to max; returns how much was really added (never negative; 0 while paused). */
   refill(amount: number): number {
+    if (this.pauseLeft > 0) return 0;
     const before = Math.min(this.amount, this.max); // max may have been lowered at run time
     this.amount = Math.min(before + Math.max(amount, 0), this.max);
     return this.amount - before;
+  }
+
+  /** Take energy away (a lightning hit), never below 0; returns how much was really taken. */
+  drain(amount: number): number {
+    const before = Math.min(this.amount, this.max); // max may have been lowered at run time
+    this.amount = Math.max(before - Math.max(amount, 0), 0);
+    return before - this.amount;
+  }
+
+  /**
+   * No recharge at all (landing refill, ground and thermal regeneration, thermal bonus) for
+   * `seconds`, so lost energy is not won straight back by landing. The cooldown still runs.
+   */
+  pauseRecharge(seconds: number): void {
+    this.pauseLeft = Math.max(this.pauseLeft, seconds, 0);
   }
 
   /** Advance one step; returns the thermal entry bonus paid this step (0 if none). */
@@ -74,6 +92,11 @@ export class WindEnergy {
     this.amount = Math.min(this.amount, this.max);
     this.cooldownLeft -= dt;
     if (this.cooldownLeft <= EPSILON) this.cooldownLeft = 0; // over, including float residue
+    if (this.pauseLeft > 0) {
+      // The step that uses up the pause still recharges nothing; thermal tracking waits too.
+      this.pauseLeft = this.pauseLeft - dt <= EPSILON ? 0 : this.pauseLeft - dt;
+      return 0;
+    }
     if (ctx.grounded) this.refill(s.groundRegenRate * dt);
 
     // Calm air is never a thermal, whatever the threshold.
@@ -103,5 +126,6 @@ export class WindEnergy {
     this.cooldownLeft = 0;
     this.armed = true;
     this.outside = 0;
+    this.pauseLeft = 0;
   }
 }

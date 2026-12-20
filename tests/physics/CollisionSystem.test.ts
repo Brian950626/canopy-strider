@@ -97,3 +97,31 @@ describe('CollisionSystem', () => {
     expect(world.clampX(12)).toBe(12);
   });
 });
+
+describe('CollisionSystem.ceiling (cover overhead)', () => {
+  it('finds the branch top above a point within reach', () => {
+    expect(makeWorld().ceiling(250, -200, 240)).toEqual({ id: 0, y: -310 });
+  });
+
+  it('ignores branches out of reach, beside the point, or below it', () => {
+    const world = makeWorld();
+    expect(world.ceiling(250, -50, 240)).toBeNull(); // 260 px up: out of reach
+    expect(world.ceiling(50, -200, 240)).toBeNull(); // no branch over x = 50
+    expect(world.ceiling(250, -320, 240)).toBeNull(); // the branch is under the point
+  });
+
+  it('picks the nearest of stacked branches and never the swamp', () => {
+    const stacked = new CollisionSystem(
+      {
+        groundY: 0,
+        branches: [
+          { id: 7, points: [{ x: 0, y: -440 }, { x: 300, y: -440 }], widths: [20, 20] },
+          { id: 8, points: [{ x: 0, y: -300 }, { x: 300, y: -300 }], widths: [20, 20] },
+        ],
+      },
+      { halfWidth: 1000 },
+    );
+    expect(stacked.ceiling(150, -200, 400)).toEqual({ id: 8, y: -310 });
+    expect(stacked.ceiling(150, 100, 50)).toBeNull(); // below the swamp: no cover from the ground
+  });
+});

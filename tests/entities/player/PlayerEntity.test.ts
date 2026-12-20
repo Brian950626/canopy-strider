@@ -1193,3 +1193,107 @@ describe('PlayerEntity footing', () => {
     expect(slide(0.35)).toBeGreaterThan(slide(1) * 2);
   });
 });
+
+describe('PlayerEntity lightning knockback', () => {
+  const STUN = 0.35;
+  const stunSteps = Math.round(STUN / DT);
+
+  it('flings a grounded player up and away', () => {
+    const r = rig();
+    r.player.spawn(0, 0);
+    expect(r.player.state).toBe('grounded');
+    r.player.knockback(520, -380, STUN);
+    expect(r.player.state).toBe('airborne');
+    expect(r.player.body.vel).toEqual({ x: 520, y: -380 });
+    r.step();
+    expect(r.player.state).toBe('airborne');
+    expect(r.player.body.pos.x).toBeGreaterThan(0);
+    expect(r.player.feetY).toBeLessThan(0);
+  });
+
+  it('knocks a swinging player off the vine', () => {
+    const r = rig({ anchors: [HIGH] });
+    r.player.spawn(0, 0);
+    r.step();
+    r.setAim(10, -390);
+    r.input.press('grapple');
+    r.step();
+    expect(r.player.state).toBe('swinging');
+    r.player.knockback(-520, -380, STUN);
+    expect(r.player.state).toBe('airborne');
+    expect(r.player.anchor).toBeNull();
+    r.step(5);
+    expect(r.player.state).toBe('airborne'); // grapple still held, but stunned: no re-hook
+  });
+
+  it('cuts a dash short at the given speed (not the dash exit speed)', () => {
+    const r = rig();
+    r.player.spawn(-1500, -3000);
+    r.input.press('right');
+    r.input.press('dash');
+    r.step();
+    expect(r.player.state).toBe('dashing');
+    r.player.knockback(-300, -200, STUN);
+    expect(r.player.state).toBe('airborne');
+    expect(r.player.body.vel).toEqual({ x: -300, y: -200 });
+  });
+
+  it('folds the glider', () => {
+    const r = rig();
+    r.player.spawn(-1500, -3000);
+    r.input.press('jump');
+    r.step(30);
+    expect(r.player.state).toBe('gliding');
+    r.player.knockback(300, -200, STUN);
+    expect(r.player.state).toBe('airborne');
+    r.step(stunSteps - 1);
+    expect(r.player.state).toBe('airborne'); // jump still held, but no glider while stunned
+  });
+
+  it('ignores the controls while stunned, then listens again', () => {
+    const r = rig();
+    r.player.spawn(-1500, -3000);
+    r.player.knockback(0, 0, STUN);
+    expect(r.player.stunned).toBe(true);
+    r.input.press('right');
+    r.step(stunSteps);
+    expect(r.player.body.vel.x).toBe(0); // no air control
+    expect(r.player.stunned).toBe(false);
+    r.step(3);
+    expect(r.player.body.vel.x).toBeGreaterThan(0);
+  });
+
+  it('shows no grapple target while stunned', () => {
+    const r = rig({ anchors: [HIGH] });
+    r.player.spawn(0, 0);
+    r.setAim(10, -390);
+    r.step();
+    expect(r.player.aimTarget?.id).toBe(HIGH.id);
+    r.player.knockback(0, -100, STUN);
+    expect(r.player.aimTarget).toBeNull(); // at once: hitstop freezes the next steps
+    r.step();
+    expect(r.player.aimTarget).toBeNull();
+  });
+
+  it('is not left dropping through a branch by a knockback', () => {
+    // A long drop-through window, still open when the throw brings the player back down.
+    const r = rig({ tweak: (p) => (p.player.dropThroughTime = 2) });
+    r.player.spawn(250, -310); // on LEDGE
+    r.input.press('down');
+    r.step();
+    r.input.release('down');
+    expect(r.player.state).toBe('airborne'); // dropping through LEDGE
+    r.player.knockback(0, -400, STUN); // thrown back up over it
+    r.step(60);
+    expect(r.player.state).toBe('grounded');
+    expect(r.player.feetY).toBeCloseTo(-310, 6); // landed on LEDGE, not the swamp
+  });
+
+  it('ends the stun on respawn', () => {
+    const r = rig();
+    r.player.spawn(0, 0);
+    r.player.knockback(100, -100, STUN);
+    r.player.spawn(0, 0);
+    expect(r.player.stunned).toBe(false);
+  });
+});

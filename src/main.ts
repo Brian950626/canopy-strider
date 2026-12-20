@@ -30,6 +30,7 @@ import { TreeRenderer } from './rendering/TreeRenderer';
 import { WindRenderer } from './rendering/WindRenderer';
 import { BiomeManager } from './world/BiomeManager';
 import { RunProgress } from './world/RunProgress';
+import { strikePlayer } from './world/LightningStrike';
 import { SeedField, placeSeeds, summitAltitude } from './world/SeedField';
 import { generateTree, trunkAt, type TreeData } from './world/TreeGenerator';
 import { WeatherSystem } from './world/WeatherSystem';
@@ -101,7 +102,30 @@ async function bootstrap(): Promise<void> {
     events,
   });
   const weather = new WeatherSystem(config.weather, config.world.seed ^ WEATHER_SEED_SALT);
-  weather.onStrike = () => juice.addTrauma(config.weather.storm.strikeTrauma);
+  /** Where the current bolt ends: the branch that took it, the player it hit, or null. */
+  let boltTarget: Vec2 | null = null;
+  /** A strike from this step's weather, applied after the player moved (see the step). */
+  let pendingStrike: number | null = null;
+  weather.onStrike = (x) => {
+    juice.addTrauma(config.weather.storm.strikeTrauma);
+    boltTarget = null;
+    pendingStrike = x;
+  };
+  /** Lightning meets the player: hit (thrown, stunned, drained) or sheltered by a branch. */
+  const applyStrike = (x: number) => {
+    const storm = config.weather.storm;
+    const { outcome, energyLost } = strikePlayer(x, player, config.physics.player.height, collision, storm);
+    const { pos } = player.body;
+    if (outcome.kind === 'hit') {
+      boltTarget = { x: pos.x, y: pos.y };
+      juice.hitstop(storm.hitHitstop);
+      juice.addTrauma(storm.hitTrauma);
+      events.emit('lightning:hit', { x, y: pos.y, dir: outcome.dir, energyLost });
+    } else if (outcome.kind === 'sheltered') {
+      boltTarget = { x: pos.x, y: outcome.coverY };
+      events.emit('lightning:shelter', { x, y: outcome.coverY, coverId: outcome.coverId });
+    }
+  };
   const particles = new AmbientParticles(config.render.particles, config.world.seed ^ PARTICLE_SEED_SALT);
   // Procedural sound; browsers only start audio after a user gesture.
   const sound = new SoundSynthesizer(config.audio);
@@ -299,12 +323,13 @@ async function bootstrap(): Promise<void> {
       weather.update(dt, altitudeOf(player.feetY), player.body.pos.x);
       // At the summit the climber stands still under the results screen.
       if (run.finished) {
+        pendingStrike = null; // the storm is only scenery behind the results
         player.hold();
         camera.hold();
         return;
       }
       if (!run.started && ACTIONS.some((action) => input.wasPressed(action) || input.isDown(action))) run.begin();
-      if (input.wasPressed('grapple')) sound.playGrappleFire();
+      if (input.wasPressed('grapple') && !player.stunned) sound.playGrappleFire(); // stunned: no hook
       player.grip = weather.grip; // a wet trunk in the storm is slippery
       player.update(dt, input, aim);
       const { body } = player;
@@ -312,6 +337,12 @@ async function bootstrap(): Promise<void> {
       gainSeeds(seedField.collect(SeedField.sweep(body.prevPos, body.pos, size.width, size.height)));
       if (run.update(dt, altitudeOf(player.feetY), summit)) {
         events.emit('run:finish', { time: run.time, seeds: run.seeds, total: seedField.spots.length });
+      }
+      // After the move, so a hit's hitstop freezes the player right where the bolt ends;
+      // a strike on the step that reached the summit is only scenery.
+      if (pendingStrike !== null) {
+        if (!run.finished) applyStrike(pendingStrike);
+        pendingStrike = null;
       }
       juice.stepSquash(dt);
       // prevPos, so a ghost is never drawn ahead of the interpolated player; dense while dashing.
@@ -431,7 +462,7 @@ async function bootstrap(): Promise<void> {
     parallax.render(app.screen.width, app.screen.height, renderCamera.x, renderCamera.altitude, sample, simNow);
     particles.update(simDt, viewRect, sample.atmosphere, weather.gustTilt(wind, renderCamera.x, centreY, player.time));
     parallax.renderParticles(particles, sample);
-    weatherView.render(weather, sample, tree, wind, viewRect, app.screen.width, app.screen.height, player.time);
+    weatherView.render(weather, sample, tree, wind, viewRect, app.screen.width, app.screen.height, player.time, boltTarget);
     collectibles.step(simDt);
     collectibles.render(seedField.spots, (id) => seedField.isCollected(id), summitPoint, simNow);
     airflow.update(simDt, run.has('airflowSight') && player.state === 'gliding');
@@ -477,7 +508,7 @@ async function bootstrap(): Promise<void> {
   });
 
   // Dev-only handle for automated browser checks (Playwright, Antigravity); not in production builds.
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }) } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), world: () => ({ tree, collision }) } });
 
   // Preview: stand on the branch closest to an altitude (or on the swamp), camera on it.
   function previewAt(altitude: number): void {

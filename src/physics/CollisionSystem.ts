@@ -102,6 +102,20 @@ export class CollisionSystem {
     return next.y >= this.groundY ? { id: GROUND_ID, y: this.groundY } : null;
   }
 
+  /**
+   * The branch overhead: the lowest branch top strictly above `y` at `x` and at most `reach`
+   * px above it, or null. Cover from lightning; the swamp is never overhead.
+   */
+  ceiling(x: number, y: number, reach: number): SurfaceHit | null {
+    let best: SurfaceHit | null = null;
+    for (const surface of this.branches) {
+      const top = topAt(surface, x);
+      if (top === null || top >= y || y - top > reach) continue;
+      if (!best || top > best.y) best = { id: surface.id, y: top };
+    }
+    return best;
+  }
+
   /** Surface `id` under feet at (`x`, `feetY`) when it is within `snap` px, else null. */
   support(id: number, x: number, feetY: number, snap: number): SurfaceHit | null {
     const y = this.surfaceY(id, x);

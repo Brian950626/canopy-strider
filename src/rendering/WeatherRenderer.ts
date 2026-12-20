@@ -9,6 +9,7 @@
 import { Container, Graphics } from 'pixi.js';
 import type { RenderConfig, WeatherConfig } from '../config';
 import { parseHex } from '../core/Color';
+import { clamp, type Vec2 } from '../core/MathUtils';
 import type { WindSampler } from '../physics/WindField';
 import type { BiomeSample } from '../world/BiomeManager';
 import type { TreeData } from '../world/TreeGenerator';
@@ -21,6 +22,30 @@ function hash(n: number): number {
   return s - Math.floor(s);
 }
 
+/**
+ * Vertices of a bolt down the column at `x` from `top`. Each kinks about the column by at
+ * most jitter/2 (never drifting), so the bolt shows where a strike counts; it ends on
+ * `target` (the branch that took it, or the player it hit), kept above the view's bottom,
+ * else at `bottom`. A target at or above `top` struck off screen: no vertices. Refills `out`.
+ */
+export function boltPath(x: number, top: number, bottom: number, segments: number, jitter: number, target: Vec2 | null, out: Vec2[]): Vec2[] {
+  if (target && target.y <= top) {
+    out.length = 0;
+    return out;
+  }
+  const n = Math.max(1, Math.round(segments));
+  const endY = target ? clamp(target.y, top, bottom) : bottom;
+  const spread = Math.abs(jitter);
+  out.length = n + 1;
+  for (let i = 0; i <= n; i++) {
+    const p = out[i] ?? (out[i] = { x: 0, y: 0 });
+    p.x = i === 0 ? x : x + (hash(i + x) - 0.5) * spread;
+    p.y = top + ((endY - top) * i) / n;
+  }
+  if (target) out[n]!.x = target.x;
+  return out;
+}
+
 export class WeatherRenderer {
   readonly screenView = new Container({ label: 'weather-screen' });
   readonly worldView = new Container({ label: 'weather-world' });
@@ -30,6 +55,7 @@ export class WeatherRenderer {
   private readonly grass = new Graphics({ label: 'grass' });
   private readonly sheen = new Graphics({ label: 'wet-sheen' });
   private readonly bolt = new Graphics({ label: 'static-and-bolt' });
+  private readonly boltPoints: Vec2[] = [];
 
   constructor(
     private readonly style: RenderConfig['weatherView'],
@@ -48,6 +74,8 @@ export class WeatherRenderer {
     screenW: number,
     screenH: number,
     time: number,
+    /** Where the current bolt ends (the branch that took it, or the player), or null. */
+    boltTarget: Vec2 | null = null,
   ): void {
     const s = this.style;
     const w = this.weatherStyle;
@@ -85,14 +113,12 @@ export class WeatherRenderer {
     } else if (lightning.phase === 'flash') {
       const fade = 1 - lightning.progress;
       this.flash.rect(0, 0, screenW, screenH).fill({ color: colors.flash, alpha: s.flashAlpha * fade });
-      let x = lightning.x;
-      b.moveTo(x, view.top);
-      const segments = Math.max(1, Math.round(s.boltSegments));
-      for (let i = 1; i <= segments; i++) {
-        x += (hash(i + lightning.x) - 0.5) * s.boltJitter;
-        b.lineTo(x, view.top + ((view.bottom - view.top) * i) / segments);
+      const points = boltPath(lightning.x, view.top, view.bottom, s.boltSegments, s.boltJitter, boltTarget, this.boltPoints);
+      if (points.length >= 2) {
+        b.moveTo(points[0]!.x, points[0]!.y);
+        for (let i = 1; i < points.length; i++) b.lineTo(points[i]!.x, points[i]!.y);
+        b.stroke({ width: s.boltWidth, color: colors.flash, alpha: fade });
       }
-      b.stroke({ width: s.boltWidth, color: colors.flash, alpha: fade });
     }
 
     // Wet sheen: a glossy strip down the lit side of the trunk in the storm.

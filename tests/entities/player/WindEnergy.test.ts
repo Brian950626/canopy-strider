@@ -134,4 +134,50 @@ describe('WindEnergy, review fixes', () => {
     energy.tick(DT, AIR);
     expect(energy.value).toBe(50);
   });
+
+  it('drains energy down to 0 and reports how much it really took', () => {
+    const { energy, settings } = makeEnergy();
+    expect(energy.drain(30)).toBe(30);
+    expect(energy.value).toBe(settings.max - 30);
+    expect(energy.drain(settings.max)).toBe(settings.max - 30); // only what was left
+    expect(energy.value).toBe(0);
+    expect(energy.drain(10)).toBe(0);
+    expect(energy.drain(-5)).toBe(0); // a negative drain never adds energy
+    expect(energy.value).toBe(0);
+  });
+
+  it('pauses every recharge (landing, ground, thermal) for a while, then resumes', () => {
+    const { energy, settings } = makeEnergy();
+    energy.drain(settings.max);
+    energy.pauseRecharge(0.5);
+    expect(energy.refill(settings.landRefill)).toBe(0);
+    const inThermalOnGround = { grounded: true, thermalLift: settings.thermalThreshold * 10 };
+    for (let i = 0; i < 30; i++) expect(energy.tick(DT, inThermalOnGround)).toBe(0);
+    expect(energy.value).toBe(0);
+    energy.tick(DT, inThermalOnGround);
+    expect(energy.value).toBeGreaterThan(0);
+  });
+
+  it('keeps counting the dash cooldown down during a recharge pause', () => {
+    const { energy } = makeEnergy();
+    energy.spendDash(0.1);
+    energy.pauseRecharge(1);
+    for (let i = 0; i < 7; i++) energy.tick(DT, AIR);
+    expect(energy.cooldown).toBe(0);
+  });
+
+  it('drains from the capped amount when max was lowered at run time', () => {
+    const { energy, settings } = makeEnergy();
+    settings.max = 40; // DevPanel edit, before any tick clamps the amount
+    expect(energy.drain(30)).toBe(30);
+    expect(energy.value).toBe(10);
+  });
+
+  it('clears a recharge pause on reset', () => {
+    const { energy, settings } = makeEnergy();
+    energy.pauseRecharge(5);
+    energy.reset();
+    energy.drain(settings.max);
+    expect(energy.refill(10)).toBe(10);
+  });
 });
