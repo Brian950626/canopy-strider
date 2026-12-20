@@ -90,4 +90,16 @@ describe('AirflowSight fading', () => {
     sight.update(0.05, true);
     expect(sight.visibility).toBe(1);
   });
+
+  it('reports how many streaks the last render drew, 0 while hidden', () => {
+    const sight = new AirflowSight(settings());
+    sight.render(wind(200), 0, 0, 0);
+    expect(sight.streakCount).toBe(0); // never shown yet
+    sight.update(1, true);
+    sight.render(wind(200), 0, 0, 0);
+    expect(sight.streakCount).toBeGreaterThan(10);
+    sight.update(1, false);
+    sight.render(wind(200), 0, 0, 0);
+    expect(sight.streakCount).toBe(0);
+  });
 });

@@ -233,6 +233,7 @@ async function bootstrap(): Promise<void> {
     biome: '',
     weather: '',
     climb: '',
+    airflow: '',
     energy: 0,
     dashCooldown: 0,
   };
@@ -451,6 +452,8 @@ async function bootstrap(): Promise<void> {
       frameSeconds,
     );
     stats.climb = `${seedField.collected}/${seedField.spots.length} ${formatTime(run.time)} ${run.unlocked().join(',') || '-'}${run.finished ? ' ✓' : ''}`;
+    const sightSeeds = config.abilities.unlocks.airflowSight.seeds;
+    stats.airflow = `${run.has('airflowSight') ? '已解鎖' : `未解鎖 ${run.seeds}/${sightSeeds}`} · ${player.state === 'gliding' ? '滑翔中' : player.state} · ${Math.round(airflow.visibility * 100)}% · ${airflow.streakCount} 條`;
     const speedNow = Math.hypot(player.body.vel.x, player.body.vel.y);
     sound.updateWind(speedNow, altitudeOf(player.feetY), player.state === 'gliding');
     stats.biome = sample.blend > 0 ? `${sample.name} (${Math.round(sample.blend * 100)}%)` : sample.name;
@@ -474,7 +477,7 @@ async function bootstrap(): Promise<void> {
   });
 
   // Dev-only handle for automated browser checks (Playwright, Antigravity); not in production builds.
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, climb: () => ({ seedField, summit, results }) } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }) } });
 
   // Preview: stand on the branch closest to an altitude (or on the swamp), camera on it.
   function previewAt(altitude: number): void {

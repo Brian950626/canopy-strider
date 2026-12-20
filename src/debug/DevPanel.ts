@@ -43,6 +43,8 @@ export interface LoopStats {
   weather: string;
   /** Seeds, clock and unlocked abilities of the current climb. */
   climb: string;
+  /** Airflow sight: seeds toward its unlock, gliding or not, fade and streaks drawn. */
+  airflow: string;
 }
 
 export interface DevPanelHooks {
@@ -583,6 +585,7 @@ export class DevPanel {
     f.addBinding(this.stats, 'biome', { ...ro });
     f.addBinding(this.stats, 'weather', { ...ro });
     f.addBinding(this.stats, 'climb', { ...ro });
+    f.addBinding(this.stats, 'airflow', { ...ro });
   }
 
   /** The values asked for most while tuning the swing, at the top of the panel. */

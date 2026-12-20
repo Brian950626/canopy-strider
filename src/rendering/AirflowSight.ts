@@ -93,6 +93,11 @@ export class AirflowSight {
     return this.shown;
   }
 
+  /** Streaks the last render drew (0 while hidden), for the DevPanel readout. */
+  get streakCount(): number {
+    return this.drawn ? this.streaks.length : 0;
+  }
+
   render(wind: WindSampler, cx: number, cy: number, time: number): void {
     if (this.shown <= 0) {
       if (this.drawn) this.view.clear();
