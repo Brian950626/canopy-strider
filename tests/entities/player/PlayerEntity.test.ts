@@ -1126,3 +1126,20 @@ describe('PlayerEntity dashing, code review fixes', () => {
     expect(r.player.state).toBe('dashing');
   });
 });
+
+describe('PlayerEntity footing', () => {
+  it('slides much further on a slippery (low grip) surface', () => {
+    const slide = (grip: number) => {
+      const r = rig();
+      r.player.spawn(0, 0);
+      r.player.grip = grip;
+      r.input.press('right');
+      r.step(90);
+      r.input.release('right');
+      const x0 = r.player.body.pos.x;
+      r.step(90);
+      return r.player.body.pos.x - x0;
+    };
+    expect(slide(0.35)).toBeGreaterThan(slide(1) * 2);
+  });
+});

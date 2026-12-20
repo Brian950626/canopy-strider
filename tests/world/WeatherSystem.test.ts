@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import { createConfig, type WeatherConfig } from '../../src/config';
+import type { WindSampler } from '../../src/physics/WindField';
+import { WeatherSystem } from '../../src/world/WeatherSystem';
+
+const DT = 1 / 60;
+
+function make(tweak: (w: WeatherConfig) => void = () => {}, seed = 3) {
+  const settings = createConfig().weather;
+  tweak(settings);
+  return { weather: new WeatherSystem(settings, seed), settings };
+}
+
+/** Run for `seconds`, logging lightning phases and strikes. */
+function run(weather: WeatherSystem, seconds: number, altitude = 0) {
+  const strikes: number[] = [];
+  const warnings: number[] = [];
+  let t = 0;
+  weather.onWarning = () => warnings.push(t);
+  weather.onStrike = () => strikes.push(t);
+  for (; t < seconds; t += DT) weather.update(DT, altitude, 0);
+  return { strikes, warnings };
+}
+
+describe('WeatherSystem', () => {
+  it('is clear and fully grippy at the swamp', () => {
+    const { weather } = make();
+    weather.update(DT, 0, 0);
+    expect(weather.mist).toBe(0);
+    expect(weather.storm).toBe(0);
+    expect(weather.grip).toBe(1);
+  });
+
+  it('fills the mist band with fog that fades in across its lower edge', () => {
+    const { weather, settings } = make();
+    const m = settings.mist;
+    weather.update(DT, (m.fromAltitude + m.toAltitude) / 2, 0);
+    expect(weather.mist).toBeCloseTo(1, 9);
+    weather.update(DT, m.fromAltitude, 0);
+    expect(weather.mist).toBeCloseTo(0.5, 9);
+    weather.update(DT, m.fromAltitude - m.edge, 0);
+    expect(weather.mist).toBe(0);
+  });
+
+  it('makes surfaces slippery inside the storm band', () => {
+    const { weather, settings } = make();
+    const s = settings.storm;
+    weather.update(DT, (s.fromAltitude + s.toAltitude) / 2, 0);
+    expect(weather.storm).toBeCloseTo(1, 9);
+    expect(weather.grip).toBeCloseTo(s.grip, 9);
+  });
+
+  it('lets a forced mode override the altitude', () => {
+    const { weather, settings } = make();
+    weather.mode = 'storm';
+    weather.update(DT, 0, 0);
+    expect(weather.storm).toBe(1);
+    expect(weather.grip).toBeCloseTo(settings.storm.grip, 9);
+    weather.mode = 'clear';
+    weather.update(DT, (settings.storm.fromAltitude + settings.storm.toAltitude) / 2, 0);
+    expect(weather.storm).toBe(0);
+    expect(weather.mist).toBe(0);
+  });
+
+  it('warns warningTime before every lightning strike, at a sensible interval', () => {
+    const { weather, settings } = make();
+    weather.mode = 'storm';
+    const { strikes, warnings } = run(weather, 40);
+    const s = settings.storm;
+    expect(strikes.length).toBeGreaterThanOrEqual(3);
+    strikes.forEach((strike, i) => expect(strike - warnings[i]!).toBeCloseTo(s.warningTime, 1));
+    for (let i = 1; i < strikes.length; i++) {
+      const gap = strikes[i]! - strikes[i - 1]!;
+      expect(gap).toBeGreaterThanOrEqual(s.strikeIntervalMin + s.warningTime - 0.05);
+      expect(gap).toBeLessThanOrEqual(s.strikeIntervalMax + s.warningTime + s.flashTime + 0.05);
+    }
+  });
+
+  it('never strikes outside a storm', () => {
+    const { weather } = make();
+    weather.mode = 'clear';
+    expect(run(weather, 60).strikes).toHaveLength(0);
+  });
+
+  it('strikes at the same times for the same seed', () => {
+    const a = make(undefined, 9).weather;
+    const b = make(undefined, 9).weather;
+    a.mode = b.mode = 'storm';
+    expect(run(a, 30).strikes).toEqual(run(b, 30).strikes);
+  });
+
+  it('leans grass toward a gust before the gust arrives', () => {
+    const { weather, settings } = make();
+    const GUST: WindSampler = {
+      sample: (_x, _y, t, out = { x: 0, y: 0 }) => ((out.x = t >= 5 ? 400 : 0), (out.y = 0), out),
+      thermalLift: () => 0,
+    };
+    const before = 5 - settings.gustWarning.lead / 2;
+    expect(GUST.sample(0, 0, before).x).toBe(0); // no wind here yet...
+    expect(weather.gustTilt(GUST, 0, 0, before)).toBeGreaterThan(0); // ...but the grass already leans
+    expect(weather.gustTilt(GUST, 0, 0, 1)).toBe(0);
+    expect(weather.gustTilt(GUST, 0, 0, 6)).toBeLessThanOrEqual(settings.gustWarning.maxTilt);
+  });
+
+  it('waits a full interval when a storm fades mid-warning and comes back', () => {
+    const { weather } = make();
+    weather.mode = 'storm';
+    let steps = 0;
+    while (weather.lightning.phase !== 'warning' && steps++ < 60 * 30) weather.update(1 / 60, 0, 0);
+    expect(weather.lightning.phase).toBe('warning');
+    weather.mode = 'clear';
+    weather.update(1 / 60, 0, 0);
+    weather.mode = 'storm';
+    weather.update(1 / 60, 0, 0);
+    expect(weather.lightning.phase).toBe('idle');
+  });
+
+  it('reset() cancels a pending strike', () => {
+    const { weather } = make();
+    let strikes = 0;
+    weather.onStrike = () => strikes++;
+    weather.mode = 'storm';
+    let steps = 0;
+    while (weather.lightning.phase !== 'warning' && steps++ < 60 * 30) weather.update(1 / 60, 0, 0);
+    weather.reset();
+    for (let i = 0; i < 60 * 2; i++) weather.update(1 / 60, 0, 0);
+    expect(strikes).toBe(0);
+  });
+});

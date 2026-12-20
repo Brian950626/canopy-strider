@@ -1,0 +1,37 @@
+{
+  "mist": {
+    "fromAltitude": 2500,
+    "toAltitude": 4300,
+    "edge": 500,
+    "density": 0.55
+  },
+  "storm": {
+    "fromAltitude": 3700,
+    "toAltitude": 5100,
+    "edge": 400,
+    "grip": 0.35,
+    "lightningThreshold": 0.5,
+    "rainDensity": 1,
+    "rainSpeed": 1400,
+    "rainSlant": 0.25,
+    "strikeIntervalMin": 4,
+    "strikeIntervalMax": 9,
+    "strikeSpread": 350,
+    "warningTime": 1.2,
+    "flashTime": 0.18,
+    "strikeTrauma": 0.6,
+    "sheenAlpha": 0.35
+  },
+  "gustWarning": {
+    "lead": 0.8,
+    "sensitivity": 0.004,
+    "maxTilt": 0.6
+  },
+  "colors": {
+    "rain": "#bcd4ff",
+    "flash": "#f4f8ff",
+    "spark": "#9fd8ff",
+    "sheen": "#dfefff",
+    "grass": "#5f8f4e"
+  }
+}

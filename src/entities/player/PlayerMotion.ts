@@ -79,11 +79,15 @@ export function tryDash(ctx: PlayerContext): boolean {
   return true;
 }
 
-/** Running on a surface: accelerate toward runSpeed, brake harder when turning or idle. */
-export function groundControl(vx: number, axis: number, p: PlayerConfig, dt: number): number {
-  if (axis === 0) return approach(vx, 0, p.groundDecel * dt);
+/**
+ * Running on a surface: accelerate toward runSpeed, brake harder when turning or idle.
+ * `grip` (1 dry, lower when wet) scales both, so a wet trunk is slippery.
+ */
+export function groundControl(vx: number, axis: number, p: PlayerConfig, dt: number, grip = 1): number {
+  const g = Math.max(grip, 0);
+  if (axis === 0) return approach(vx, 0, p.groundDecel * g * dt);
   const rate = vx * axis < 0 || Math.abs(vx) > p.runSpeed ? p.groundDecel : p.groundAccel;
-  return approach(vx, axis * p.runSpeed, rate * dt);
+  return approach(vx, axis * p.runSpeed, rate * g * dt);
 }
 
 /** Steering in the air: never brakes a launch that is faster than running in the held direction. */

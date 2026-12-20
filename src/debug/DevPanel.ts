@@ -15,6 +15,9 @@ export interface DebugState {
   cameraFollow: boolean;
   showWind: boolean;
   jumpAltitude: number;
+  /** Altitude to teleport the player and camera to (Environment preview). */
+  previewAltitude: number;
+  weatherMode: 'auto' | 'clear' | 'mist' | 'storm';
 }
 
 /** Read-only numbers the game writes every frame for the monitors. */
@@ -36,6 +39,8 @@ export interface LoopStats {
   windY: number;
   energy: number;
   dashCooldown: number;
+  biome: string;
+  weather: string;
 }
 
 export interface DevPanelHooks {
@@ -59,6 +64,12 @@ export interface DevPanelHooks {
   onTestJuice(): void;
   /** Fill the wind energy and clear the dash cooldown. */
   onRefillEnergy(): void;
+  /** Teleport the player (and camera) to an altitude to preview its biome and weather. */
+  onPreviewAltitude(altitude: number): void;
+  onWeatherModeChanged(mode: DebugState['weatherMode']): void;
+  /** Parallax silhouettes or particles settings changed: rebuild them. */
+  onEnvironmentChanged(): void;
+  onToggleMute(): void;
 }
 
 type Range = readonly [min: number, max: number, step?: number];
@@ -267,6 +278,22 @@ const FEEL_KEYS = { swing: 'tension', player: 'coyoteTime' } as const;
 const ALPHA: Range = [0, 1, 0.01];
 const BAND: Range = [-1, 1, 0.01];
 
+/** Atmosphere values are 0..1 densities and intensities. */
+const ATMOSPHERE_RANGE: Range = ALPHA;
+const WEATHER_RANGES: Record<string, Record<string, Range>> = {
+  mist: { fromAltitude: [0, 8000, 10], toAltitude: [0, 8000, 10], edge: [0, 2000, 10], density: ALPHA },
+  storm: {
+    fromAltitude: [0, 8000, 10],
+    toAltitude: [0, 8000, 10],
+    edge: [0, 2000, 10],
+    grip: ALPHA,
+    lightningThreshold: ALPHA,
+    rainDensity: ALPHA,
+    sheenAlpha: ALPHA,
+  },
+  gustWarning: { lead: [0, 3, 0.05], sensitivity: [0, 0.02, 0.0005], maxTilt: [0, 1.5, 0.01] },
+};
+
 /** Bounded sliders for render.config.json; counts are capped so a typo cannot freeze the tab. */
 const RENDER_RANGES: Record<string, Record<string, Range>> = {
   display: { resolutionCap: [0.5, 4, 0.25] },
@@ -281,6 +308,7 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     barkStreakCount: [0, 16, 1],
     barkWidth: [0, 12, 0.5],
     barkAlpha: ALPHA,
+    colorBand: [10, 1000, 10],
   },
   branch: { shadeAlpha: ALPHA },
   player: {
@@ -317,6 +345,33 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     alpha: ALPHA,
     rangeAlpha: ALPHA,
   },
+  parallax: {
+    layers: [1, 8, 1],
+    tileWidth: [400, 4000, 10], // a tiny tile would need thousands of tiles to fill the screen
+    tileHeight: [400, 4000, 10],
+    factorFar: [0, 1, 0.01],
+    factorNear: [0, 1.5, 0.01],
+    treesPerTile: [1, 20, 1],
+    trunkWidthMin: [5, 400, 1],
+    trunkWidthMax: [5, 400, 1],
+    foliageSize: [0, 500, 1],
+    foliageClumps: [0, 10, 1],
+    fogMix: ALPHA,
+  },
+  rays: { count: [0, 12, 1], alpha: ALPHA, slant: [-1, 1, 0.01] },
+  particles: { maxPerKind: [0, 300, 1], cloudMax: [0, 80, 1], cloudBand: ALPHA, alpha: ALPHA, cloudAlpha: ALPHA },
+  weatherView: {
+    fogMaxAlpha: ALPHA,
+    rainCount: [0, 600, 1],
+    rainAlpha: ALPHA,
+    flashAlpha: ALPHA,
+    sparkCount: [0, 60, 1],
+    sparkAlpha: ALPHA,
+    boltSegments: [1, 30, 1],
+    sheenInset: ALPHA,
+    grassPerBranch: [0, 20, 1],
+  },
+  muteButton: { alpha: ALPHA, iconScale: [0.1, 1, 0.01], size: [16, 120, 1], radius: [0, 60, 1] },
   anchor: {
     radius: [1, 30, 0.5],
     ringRadius: [1, 60, 0.5],
@@ -351,6 +406,7 @@ export class DevPanel {
     this.setHidden(!DevPanel.requestedByUrl());
 
     this.buildStats();
+    this.buildEnvironment();
     this.buildFeel();
     this.buildLoop();
     this.buildCamera();
@@ -360,6 +416,7 @@ export class DevPanel {
     this.buildWind();
     this.buildJuice();
     this.buildDash();
+    this.buildWeatherAndAudio();
     this.buildTree();
     this.buildPalette();
     this.buildRenderStyle();
@@ -420,6 +477,8 @@ export class DevPanel {
     f.addBinding(this.stats, 'windY', { ...ro, label: 'wind y (-up)', format: (v: number) => v.toFixed(0) });
     f.addBinding(this.stats, 'energy', { ...ro, label: 'wind energy', format: (v: number) => v.toFixed(1) });
     f.addBinding(this.stats, 'dashCooldown', { ...ro, label: 'dash cooldown', format: (v: number) => v.toFixed(2) });
+    f.addBinding(this.stats, 'biome', { ...ro });
+    f.addBinding(this.stats, 'weather', { ...ro });
   }
 
   /** The values asked for most while tuning the swing, at the top of the panel. */
@@ -511,6 +570,9 @@ export class DevPanel {
       for (const key of Object.keys(biome.palette)) {
         sub.addBinding(biome.palette, key as keyof typeof biome.palette).on('change', onVisuals);
       }
+      sub.addBinding(biome, 'fromAltitude', { label: 'from altitude', min: 0, max: MAX_ALTITUDE, step: 10 }).on('change', onVisuals);
+      const ranges = Object.fromEntries(Object.keys(biome.atmosphere).map((k) => [k, ATMOSPHERE_RANGE]));
+      bindValues(sub.addFolder({ title: 'atmosphere', expanded: false }), biome.atmosphere, ranges, noop);
     }
   }
 
@@ -541,13 +603,53 @@ export class DevPanel {
     bindValues(f.addFolder({ title: 'energy bar', expanded: false }), a.energyBar, ENERGY_BAR_RANGES, noop);
   }
 
+  /** Preview any altitude and weather without climbing (top of the panel, open by default). */
+  private buildEnvironment(): void {
+    const f = this.pane.addFolder({ title: 'Environment · preview' });
+    f.addBinding(this.debug, 'previewAltitude', { label: 'altitude', min: 0, max: MAX_ALTITUDE, step: 10 }).on('change', (ev) =>
+      this.hooks.onPreviewAltitude(ev.value),
+    );
+    for (const biome of [...this.config.biomes.biomes].sort((a, b) => a.fromAltitude - b.fromAltitude)) {
+      f.addButton({ title: `Go: ${biome.name}` }).on('click', () => {
+        // Read at click time: fromAltitude and blendHeight can change in the Palette folder.
+        const target = biome.fromAltitude + this.config.biomes.blendHeight;
+        this.debug.previewAltitude = target;
+        this.pane.refresh();
+        this.hooks.onPreviewAltitude(target);
+      });
+    }
+    f.addBinding(this.debug, 'weatherMode', {
+      label: 'weather',
+      options: { auto: 'auto', clear: 'clear', mist: 'mist', storm: 'storm' },
+    }).on('change', (ev) => this.hooks.onWeatherModeChanged(ev.value));
+    f.addBinding(this.config.biomes, 'blendHeight', { label: 'blend height', min: 0, max: 2000, step: 10 }).on('change', () => this.hooks.onVisualsChanged());
+  }
+
+  private buildWeatherAndAudio(): void {
+    const w = this.config.weather;
+    const f = this.pane.addFolder({ title: 'Weather · weather.config', expanded: false });
+    for (const [name, section] of Object.entries(w)) {
+      bindValues(f.addFolder({ title: name, expanded: false }), section, WEATHER_RANGES[name] ?? {}, noop, [], true);
+    }
+    const a = this.pane.addFolder({ title: 'Audio · audio.config', expanded: false });
+    a.addButton({ title: 'Mute / unmute  [M]' }).on('click', () => this.hooks.onToggleMute());
+    for (const [name, section] of Object.entries(this.config.audio)) {
+      // bufferDuration and seed shape the noise buffer, which is built once when audio unlocks.
+      bindValues(a.addFolder({ title: name, expanded: false }), section, {}, noop, ['muted', 'seed', 'bufferDuration'], true);
+    }
+  }
+
   private buildRenderStyle(): void {
     const f = this.pane.addFolder({ title: 'Render style · render.config', expanded: false });
     for (const [section, values] of Object.entries(this.config.render)) {
       if (OWN_FOLDER_SECTIONS.has(section)) continue;
       const onChange =
-        section === 'display' ? () => this.hooks.onDisplayChanged() : () => this.hooks.onVisualsChanged();
-      bindValues(f.addFolder({ title: section, expanded: false }), values, RENDER_RANGES[section] ?? {}, onChange);
+        section === 'display'
+          ? () => this.hooks.onDisplayChanged()
+          : section === 'parallax'
+            ? () => this.hooks.onEnvironmentChanged()
+            : () => this.hooks.onVisualsChanged();
+      bindValues(f.addFolder({ title: section, expanded: false }), values, RENDER_RANGES[section] ?? {}, onChange, [], true);
     }
   }
 
@@ -576,6 +678,7 @@ function bindValues(
   ranges: Record<string, Range>,
   onChange: (key: string) => void,
   skip: readonly string[] = [],
+  autoRange = false,
 ): void {
   for (const [key, value] of Object.entries(obj)) {
     if (skip.includes(key)) continue;
@@ -584,7 +687,7 @@ function bindValues(
       continue;
     }
     if (typeof value !== 'number') continue;
-    const range = ranges[key];
+    const range = ranges[key] ?? (autoRange ? defaultRange(value) : undefined);
     if (!range) console.warn(`[DevPanel] no slider range for "${key}"; add one in DevPanel.ts`);
     folder.addBinding(obj, key, rangeParams(range)).on('change', () => onChange(key));
   }
@@ -595,3 +698,11 @@ function rangeParams(range: Range | undefined): { min?: number; max?: number; st
 }
 
 function noop(): void {}
+
+/** Slider range for a value with no explicit one: 0 to 4x the value (or -4x..4x if negative). */
+function defaultRange(value: number): Range {
+  const span = Math.max(Math.abs(value) * 4, 1);
+  // Whole numbers above 1 are counts; 1 itself is usually a 0..1 factor, so keep it fine.
+  const step = Number.isInteger(value) && Math.abs(value) > 1 ? 1 : span / 400;
+  return value < 0 ? [-span, span, step] : [0, span, step];
+}

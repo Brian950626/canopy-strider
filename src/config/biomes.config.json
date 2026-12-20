@@ -1,4 +1,5 @@
 {
+  "blendHeight": 600,
   "biomes": [
     {
       "id": "rootSwamp",
@@ -15,7 +16,113 @@
         "anchor": "#b7f5a0",
         "swampWater": "#14302a",
         "swampHighlight": "#4f8a73",
-        "mud": "#1c1812"
+        "mud": "#1c1812",
+        "farSilhouette": "#16302a",
+        "nearSilhouette": "#0b1513",
+        "fog": "#2c4a42",
+        "rays": "#9fe0b4",
+        "particle": "#c8ff8a"
+      },
+      "atmosphere": {
+        "fogDensity": 0.18,
+        "rayIntensity": 0.35,
+        "fireflies": 1,
+        "petals": 0,
+        "spores": 0.35,
+        "clouds": 0
+      }
+    },
+    {
+      "id": "amberFalls",
+      "name": "琥珀瀑布林",
+      "fromAltitude": 1400,
+      "palette": {
+        "swampWater": "#14302a",
+        "swampHighlight": "#4f8a73",
+        "mud": "#1c1812",
+        "background": "#2a1a0c",
+        "trunk": "#5a3b22",
+        "trunkShade": "#3a2414",
+        "trunkHighlight": "#a8743c",
+        "bark": "#452c18",
+        "branch": "#6b4626",
+        "branchShade": "#3e2817",
+        "anchor": "#ffd27a",
+        "farSilhouette": "#4a2e14",
+        "nearSilhouette": "#1f1209",
+        "fog": "#8a5a2c",
+        "rays": "#ffcf7a",
+        "particle": "#ffb3c7"
+      },
+      "atmosphere": {
+        "fogDensity": 0.1,
+        "rayIntensity": 0.8,
+        "fireflies": 0.15,
+        "petals": 1,
+        "spores": 0.2,
+        "clouds": 0
+      }
+    },
+    {
+      "id": "mistSpruce",
+      "name": "迷霧風暴雲杉",
+      "fromAltitude": 2800,
+      "palette": {
+        "swampWater": "#14302a",
+        "swampHighlight": "#4f8a73",
+        "mud": "#1c1812",
+        "background": "#1c2630",
+        "trunk": "#3b4148",
+        "trunkShade": "#262b31",
+        "trunkHighlight": "#7c8894",
+        "bark": "#30353b",
+        "branch": "#434a52",
+        "branchShade": "#2a2f35",
+        "anchor": "#bfe6ff",
+        "farSilhouette": "#33414e",
+        "nearSilhouette": "#141b22",
+        "fog": "#9aa8b4",
+        "rays": "#d8e8ff",
+        "particle": "#e8f4ff"
+      },
+      "atmosphere": {
+        "fogDensity": 0.35,
+        "rayIntensity": 0.2,
+        "fireflies": 0,
+        "petals": 0,
+        "spores": 1,
+        "clouds": 0.3
+      }
+    },
+    {
+      "id": "cloudSummit",
+      "name": "雲海日出之巔",
+      "fromAltitude": 4400,
+      "palette": {
+        "swampWater": "#14302a",
+        "swampHighlight": "#4f8a73",
+        "mud": "#1c1812",
+        "background": "#4a3a5c",
+        "trunk": "#6e5446",
+        "trunkShade": "#4a362c",
+        "trunkHighlight": "#f0c49a",
+        "bark": "#5a4438",
+        "branch": "#7a5c4a",
+        "branchShade": "#4c3a30",
+        "anchor": "#fff1b8",
+        "farSilhouette": "#8a6a8c",
+        "nearSilhouette": "#2e2236",
+        "fog": "#f4d6c8",
+        "rays": "#ffe2a6",
+        "particle": "#ffffff"
+      },
+      "atmosphere": {
+        "fogDensity": 0.12,
+        "rayIntensity": 1,
+        "fireflies": 0,
+        "petals": 0.1,
+        "spores": 0,
+        "clouds": 1
       }
     }
   ]

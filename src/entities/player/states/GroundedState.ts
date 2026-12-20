@@ -28,7 +28,7 @@ export const GroundedState: PlayerState<PlayerContext> = {
     // The dash is an air move: a press on the ground is dropped, not carried into the next jump.
     input.consumeBuffered('dash');
     const axis = input.axisX();
-    body.vel.x = groundControl(body.vel.x, axis, p, dt);
+    body.vel.x = groundControl(body.vel.x, axis, p, dt, ctx.grip);
     if (axis !== 0) body.facing = axis;
 
     if (tryHook(ctx)) return 'swinging';

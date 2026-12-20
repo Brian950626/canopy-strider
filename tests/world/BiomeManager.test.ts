@@ -1,0 +1,73 @@
+import { describe, expect, it } from 'vitest';
+import { createConfig } from '../../src/config';
+import { lerpColor, parseHex } from '../../src/core/Color';
+import { BiomeManager } from '../../src/world/BiomeManager';
+
+function make(blendHeight?: number) {
+  const config = createConfig().biomes;
+  if (blendHeight !== undefined) config.blendHeight = blendHeight;
+  return { biomes: new BiomeManager(config), config };
+}
+
+describe('BiomeManager', () => {
+  it('is the root swamp at the bottom', () => {
+    const { biomes, config } = make();
+    const s = biomes.sample(0);
+    expect(s.index).toBe(0);
+    expect(s.palette.background).toBe(parseHex(config.biomes[0]!.palette.background));
+    expect(s.atmosphere.fogDensity).toBe(config.biomes[0]!.atmosphere.fogDensity);
+  });
+
+  it('is pure inside a band, away from its edges', () => {
+    const { biomes, config } = make();
+    const amber = config.biomes[1]!;
+    const s = biomes.sample(2100);
+    expect(s.index).toBe(1);
+    expect(s.blend).toBe(0);
+    expect(s.palette.trunk).toBe(parseHex(amber.palette.trunk));
+  });
+
+  it('blends linearly across a band edge over blendHeight', () => {
+    const { biomes, config } = make(600);
+    const [swamp, amber] = config.biomes;
+    const edge = amber!.fromAltitude;
+    expect(biomes.sample(edge - 300).palette.trunk).toBe(parseHex(swamp!.palette.trunk));
+    expect(biomes.sample(edge + 300).palette.trunk).toBe(parseHex(amber!.palette.trunk));
+    const mid = biomes.sample(edge);
+    expect(mid.blend).toBeCloseTo(0.5, 12);
+    expect(mid.palette.trunk).toBe(lerpColor(parseHex(swamp!.palette.trunk), parseHex(amber!.palette.trunk), 0.5));
+    expect(mid.atmosphere.fogDensity).toBeCloseTo((swamp!.atmosphere.fogDensity + amber!.atmosphere.fogDensity) / 2, 12);
+    expect(mid.atmosphere.petals).toBeCloseTo((swamp!.atmosphere.petals + amber!.atmosphere.petals) / 2, 12);
+  });
+
+  it('is the summit above the top band', () => {
+    const { biomes, config } = make();
+    const s = biomes.sample(1e6);
+    expect(s.index).toBe(config.biomes.length - 1);
+    expect(s.name).toBe(config.biomes[config.biomes.length - 1]!.name);
+  });
+
+  it('switches hard when blendHeight is 0', () => {
+    const { biomes } = make(0);
+    expect(biomes.sample(1399.9).index).toBe(0);
+    expect(biomes.sample(1400).index).toBe(1);
+  });
+
+  it('reads colours live from the config', () => {
+    const { biomes, config } = make();
+    config.biomes[0]!.palette.background = '#123456';
+    expect(biomes.sample(0).palette.background).toBe(0x123456);
+  });
+
+  it('stays continuous when blendHeight is wider than a band', () => {
+    const config = createConfig().biomes;
+    config.blendHeight = 2000; // amber falls is only 1400 px tall
+    const biomes = new BiomeManager(config);
+    let previous = biomes.sample(0).atmosphere.rayIntensity;
+    for (let altitude = 1; altitude <= 5000; altitude++) {
+      const rays = biomes.sample(altitude).atmosphere.rayIntensity;
+      expect(Math.abs(rays - previous)).toBeLessThan(0.01);
+      previous = rays;
+    }
+  });
+});

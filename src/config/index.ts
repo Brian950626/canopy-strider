@@ -11,6 +11,8 @@ import worldJson from './world.config.json';
 import biomesJson from './biomes.config.json';
 import renderJson from './render.config.json';
 import abilitiesJson from './abilities.config.json';
+import weatherJson from './weather.config.json';
+import audioJson from './audio.config.json';
 
 export type PhysicsConfig = typeof physicsJson;
 export type LoopConfig = PhysicsConfig['loop'];
@@ -39,6 +41,8 @@ export type BiomeConfig = BiomesConfig['biomes'][number];
 export type BiomePalette = BiomeConfig['palette'];
 
 export type RenderConfig = typeof renderJson;
+export type WeatherConfig = typeof weatherJson;
+export type AudioSettings = typeof audioJson;
 export type JuiceConfig = RenderConfig['juice'];
 
 export interface GameConfig {
@@ -47,6 +51,8 @@ export interface GameConfig {
   biomes: BiomesConfig;
   render: RenderConfig;
   abilities: AbilitiesConfig;
+  weather: WeatherConfig;
+  audio: AudioSettings;
 }
 
 /** Which JSON file each top-level GameConfig key comes from (used by "Export config JSON"). */
@@ -56,6 +62,8 @@ export const CONFIG_FILES: Record<keyof GameConfig, string> = {
   biomes: 'src/config/biomes.config.json',
   render: 'src/config/render.config.json',
   abilities: 'src/config/abilities.config.json',
+  weather: 'src/config/weather.config.json',
+  audio: 'src/config/audio.config.json',
 };
 
 export function createConfig(): GameConfig {
@@ -65,6 +73,8 @@ export function createConfig(): GameConfig {
     biomes: biomesJson,
     render: renderJson,
     abilities: abilitiesJson,
+    weather: weatherJson,
+    audio: audioJson,
   });
 }
 

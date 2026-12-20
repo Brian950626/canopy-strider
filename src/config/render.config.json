@@ -12,7 +12,8 @@
     "highlightAlpha": 0.35,
     "barkStreakCount": 5,
     "barkWidth": 3,
-    "barkAlpha": 0.55
+    "barkAlpha": 0.55,
+    "colorBand": 100
   },
   "branch": {
     "shadeAlpha": 0.75
@@ -91,5 +92,80 @@
     "arrowWidth": 1.5,
     "alpha": 0.55,
     "thermalAlpha": 0.12
+  },
+  "parallax": {
+    "layers": 5,
+    "tileWidth": 1800,
+    "tileHeight": 1600,
+    "factorFar": 0.06,
+    "factorNear": 0.5,
+    "treesPerTile": 6,
+    "trunkWidthMin": 40,
+    "trunkWidthMax": 150,
+    "foliageSize": 160,
+    "foliageClumps": 3,
+    "fogMix": 0.7
+  },
+  "rays": {
+    "count": 5,
+    "width": 170,
+    "spread": 1100,
+    "alpha": 0.16,
+    "swaySpeed": 0.12,
+    "swayAmount": 70,
+    "slant": 0.35
+  },
+  "particles": {
+    "maxPerKind": 70,
+    "fireflySize": 3,
+    "petalSize": 5,
+    "sporeSize": 2,
+    "cloudSize": 110,
+    "fireflyBlink": 2.5,
+    "petalFall": 55,
+    "sporeRise": 22,
+    "cloudDrift": 14,
+    "windInfluence": 250,
+    "alpha": 0.85,
+    "cloudAlpha": 0.09,
+    "fireflyWander": 20,
+    "cloudMax": 14,
+    "cloudBand": 0.35
+  },
+  "weatherView": {
+    "fogMaxAlpha": 0.75,
+    "rainCount": 160,
+    "rainLength": 26,
+    "rainWidth": 1.5,
+    "rainAlpha": 0.45,
+    "flashAlpha": 0.7,
+    "sparkCount": 14,
+    "sparkLength": 28,
+    "sparkAlpha": 0.9,
+    "sparkSpread": 120,
+    "sparkFlicker": 30,
+    "sparkWidth": 2,
+    "boltSegments": 10,
+    "boltJitter": 90,
+    "boltWidth": 4,
+    "sheenInset": 0.22,
+    "sheenStroke": 6,
+    "grassPerBranch": 6,
+    "grassHeight": 12,
+    "grassWidth": 2,
+    "grassSway": 0.08,
+    "grassSwaySpeed": 2
+  },
+  "muteButton": {
+    "left": 24,
+    "bottom": 24,
+    "size": 40,
+    "radius": 20,
+    "background": "#0d1a17",
+    "foreground": "#e6f5ee",
+    "border": "#7fe8c8",
+    "borderWidth": 2,
+    "alpha": 0.85,
+    "iconScale": 0.45
   }
 }

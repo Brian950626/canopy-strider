@@ -5,10 +5,19 @@
  * frame; the camera moves the parent container instead.
  */
 import { Container, Graphics } from 'pixi.js';
-import type { BiomePalette, GroundConfig, RenderConfig } from '../config';
+import type { GroundConfig, RenderConfig } from '../config';
 import { clamp } from '../core/MathUtils';
 import { SeededRandom } from '../core/SeededRandom';
+import type { BiomePaletteKey } from '../world/BiomeManager';
 import type { Branch, TreeData, TrunkSample } from '../world/TreeGenerator';
+
+/** Palette as 0xRRGGBB numbers (BiomeManager.sample(altitude).palette). */
+export type TreePalette = Record<BiomePaletteKey, number>;
+/** Palette for an altitude, so each part of the tree takes the colours of its own band. */
+export type PaletteAt = (altitude: number) => TreePalette;
+
+/** Safety floor for trunk.colorBand, not a tuning parameter. */
+const MIN_COLOR_BAND = 10;
 
 /** Decorrelates ripple placement from the tree's own random stream. */
 const RIPPLE_SEED_SALT = 0x5eed;
@@ -31,22 +40,40 @@ export class TreeRenderer {
     this.anchorLayer.visible = visible;
   }
 
-  draw(tree: TreeData, palette: BiomePalette, ground: GroundConfig): void {
-    this.drawBranches(tree.branches, palette);
-    this.drawTrunk(tree.trunk, palette);
-    this.drawGround(tree, palette, ground);
-    this.drawAnchors(tree, palette);
+  /** Draw the tree; every part is coloured by the biome palette at its own altitude. */
+  draw(tree: TreeData, paletteAt: PaletteAt, ground: GroundConfig): void {
+    this.drawBranches(tree.branches, paletteAt);
+    this.drawTrunk(tree.trunk, paletteAt);
+    this.drawGround(tree, paletteAt(0), ground);
+    this.drawAnchors(tree, paletteAt);
   }
 
   destroy(): void {
     this.view.destroy({ children: true });
   }
 
-  private drawTrunk(trunk: TrunkSample[], palette: BiomePalette): void {
+  private drawTrunk(trunk: TrunkSample[], paletteAt: PaletteAt): void {
     const s = this.style.trunk;
     const g = this.trunkLayer;
     g.clear();
+    if (trunk.length < 2) return;
 
+    // The trunk is drawn in slices of colorBand px of altitude, each in its own band's
+    // colours; neighbouring slices share their edge sample, so there are no gaps.
+    const band = Math.max(s.colorBand, MIN_COLOR_BAND);
+    let start = 0;
+    while (start < trunk.length - 1) {
+      let end = start + 1;
+      while (end < trunk.length - 1 && trunk[end]!.altitude - trunk[start]!.altitude < band) end++;
+      const slice = trunk.slice(start, end + 1);
+      this.drawTrunkSlice(slice, paletteAt((slice[0]!.altitude + slice[slice.length - 1]!.altitude) / 2));
+      start = end;
+    }
+  }
+
+  private drawTrunkSlice(trunk: TrunkSample[], palette: TreePalette): void {
+    const s = this.style.trunk;
+    const g = this.trunkLayer;
     // Fake cylinder: base colour, a shaded right half, a darker rim and a soft left highlight.
     g.poly(trunkBand(trunk, -1, 1)).fill(palette.trunk);
     g.poly(trunkBand(trunk, s.shadeFrom, 1)).fill({ color: palette.trunkShade, alpha: s.shadeAlpha });
@@ -68,11 +95,12 @@ export class TreeRenderer {
     if (streaks > 0) g.stroke({ width: s.barkWidth, color: palette.bark, alpha: s.barkAlpha });
   }
 
-  private drawBranches(branches: Branch[], palette: BiomePalette): void {
+  private drawBranches(branches: Branch[], paletteAt: PaletteAt): void {
     const g = this.branchLayer;
     g.clear();
 
     for (const b of branches) {
+      const palette = paletteAt(b.altitude);
       const { upper, lower, centre } = branchOutline(b);
       g.poly([...upper, ...reversePairs(lower)]).fill(palette.branch);
       g.poly([...centre, ...reversePairs(lower)]).fill({
@@ -85,7 +113,7 @@ export class TreeRenderer {
     }
   }
 
-  private drawGround(tree: TreeData, palette: BiomePalette, ground: GroundConfig): void {
+  private drawGround(tree: TreeData, palette: TreePalette, ground: GroundConfig): void {
     const s = this.style.ground;
     const g = this.groundLayer;
     g.clear();
@@ -114,16 +142,15 @@ export class TreeRenderer {
     g.stroke({ width: s.surfaceWidth, color: palette.swampHighlight });
   }
 
-  private drawAnchors(tree: TreeData, palette: BiomePalette): void {
+  private drawAnchors(tree: TreeData, paletteAt: PaletteAt): void {
     const s = this.style.anchor;
     const g = this.anchorLayer;
     g.clear();
-    if (tree.anchors.length === 0) return;
-
-    for (const a of tree.anchors) g.circle(a.x, a.y, s.ringRadius);
-    g.stroke({ width: s.ringWidth, color: palette.anchor, alpha: s.ringAlpha });
-    for (const a of tree.anchors) g.circle(a.x, a.y, s.radius);
-    g.fill({ color: palette.anchor, alpha: s.alpha });
+    for (const a of tree.anchors) {
+      const color = paletteAt(tree.groundY - a.y).anchor;
+      g.circle(a.x, a.y, s.ringRadius).stroke({ width: s.ringWidth, color, alpha: s.ringAlpha });
+      g.circle(a.x, a.y, s.radius).fill({ color, alpha: s.alpha });
+    }
   }
 }
 

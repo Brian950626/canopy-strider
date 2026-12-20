@@ -88,6 +88,7 @@ export class PlayerEntity {
       dashTimer: 0,
       airDashesLeft: settings.dash.airDashes,
       landing: null,
+      grip: 1,
     };
     this.fsm = new PlayerStateMachine(
       [GroundedState, AirborneState, SwingingState, GlidingState, DashingState],
@@ -106,6 +107,15 @@ export class PlayerEntity {
   }
 
   /** Simulation seconds; wind is sampled at this time. */
+  /** Footing, 1 dry; set from WeatherSystem.grip each step. */
+  get grip(): number {
+    return this.ctx.grip;
+  }
+
+  set grip(value: number) {
+    this.ctx.grip = value;
+  }
+
   /** Wind energy, spent by the air dash. */
   get energy(): WindEnergy {
     return this.ctx.energy;

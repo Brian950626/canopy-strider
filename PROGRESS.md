@@ -1,5 +1,64 @@
 # PROGRESS.md — 交接狀態紀錄
 
+## 里程碑 4（第二部分）：生態高度帶 + 視差背景 + 天氣 + 程序化音效（2026-12-20）
+
+### [已完成]
+- **生態高度帶** `src/world/BiomeManager.ts`、`src/core/Color.ts`、`src/config/biomes.config.json`
+  - 四大帶：根部沼澤（0）→ 琥珀瀑布林（1400）→ 迷霧風暴雲杉（2800）→ 雲海日出之巔（4400）。
+  - 交界處 ±`blendHeight`/2（預設 600 px）內，16 個色票與 6 個氛圍值（霧、光束、螢火蟲、花瓣、孢子、雲）做線性插值；`blendHeight` = 0 時硬切換。
+  - `TreeRenderer.draw(tree, paletteAt, ground)`：樹幹每 `trunk.colorBand`（100 px）一段、各自依海拔取色，樹枝和錨點依自身海拔取色，所以爬升時整棵樹由下而上漸變。背景色每幀依攝影機海拔更新。
+- **視差背景** `src/rendering/ParallaxBackground.ts`（`render.config.json` 的 `parallax`、`rays`）
+  - 5 層巨木剪影（含樹冠團塊），每層的圖塊只畫一次（白色 GraphicsContext 共用），每幀只改 tint 與位移；顏色在 `farSilhouette` 與 `nearSilhouette` 之間，越遠越融入天空色（`fogMix`）。
+  - 體積光束：加色混合的斜向光柱，緩慢擺動與呼吸，強度 = `rays.alpha` × 生態帶的 `rayIntensity`。
+- **環境粒子** `src/rendering/AmbientParticles.ts`（`render.config.json` 的 `particles`）
+  - 螢火蟲（閃爍遊走）、花瓣（飄落搖擺）、孢子（上升）、雲海（只在畫面下方 `cloudBand` 帶狀區、上限 `cloudMax`）。
+  - 數量 = 上限 × 生態帶密度，跨帶時漸增漸減；粒子在攝影機視野內環繞，鏡頭再快都不會空掉；全部跟著陣風預警傾斜漂移。
+- **天氣** `src/world/WeatherSystem.ts`、`src/rendering/WeatherRenderer.ts`、`src/config/weather.config.json`
+  - 山嵐濃霧：海拔 2500–4300 的霧帶（兩端 smoothstep），疊加生態帶本身的霧，上限 `fogMaxAlpha`。
+  - 陣風預警：`gustTilt` 讀取 `lead`（0.8 秒）之後的風，樹枝上的草葉與孢子會提前往陣風方向傾斜。
+  - 高空雷雨帶（3700–5100）：雨絲、樹幹濕亮反光、**抓地力 `grip` 降到 0.35**（地面與擺盪時的加速與煞車都乘上 grip，所以會打滑）；落雷流程 = 待機（隨機 4–9 秒）→ 玩家附近出現靜電火花 1.2 秒（預警）→ 閃白 + 閃電 + 螢幕震動（`strikeTrauma`）。
+  - 天氣只在非凍結的物理步更新（頓幀時不前進）。
+- **程序化音效** `src/audio/SoundSynthesizer.ts`、`src/config/audio.config.json`（由 Antigravity 在獨立 worktree 實作，Claude 審查後合併）
+  - 風聲：粉紅噪音循環 → 帶通濾波，音量與頻率隨速度與海拔上升，滑翔時加強。
+  - 抓鉤發射（上揚 chirp + 噪音咻聲）、命中（下降音 + FM 打擊）、衝刺風切（依方向左右聲道定位）、落地（依下墜速度）。
+  - 第一次按鍵或點擊時才解鎖 AudioContext（瀏覽器自動播放規則）。左下角靜音按鈕（🔊/🔇，樣式在 `render.config.json` 的 `muteButton`），也可按 **M** 切換。
+- **DevPanel**：最上方新增「Environment · preview」：海拔滑桿與四個「Go: 生態帶」按鈕（把玩家傳送到最接近該海拔的樹枝上）、天氣模式（auto / clear / mist / storm）、`blendHeight`；Stats 多了生態帶名稱（含混合比例）與天氣（霧、雷、抓地力）；Palette 的每個生態帶多了 atmosphere 資料夾；新增 Weather 與 Audio 資料夾。沒有指定範圍的新數值自動給 0–4 倍的滑桿範圍。
+- **測試**：新增 Color 3、BiomeManager 7、WeatherSystem 10、AmbientParticles 6、ParallaxBackground 3、SoundSynthesizer 15、抓地力 1，共 302 個測試全部通過；`tsc` 乾淨、`npm run build` 成功。
+- **瀏覽器驗收（Playwright 1280×800）**：三個高處的 Go 按鈕分別落在 2076 / 3405 / 5126 海拔、生態帶名稱正確；山巔自動進入雷雨帶（grip 0.74→0.35）；強制 storm 時落雷依序經過 idle → warning → flash；靜音鈕點擊後 AudioContext = running、狀態切換正確；主控台 0 錯誤 0 警告。
+
+- **Antigravity 交叉審查（14 項，逐項對照程式碼後處理）**
+  - 採用並先寫失敗測試再修：
+    - `tileWidth` 拉到 0 會無限建立圖塊：程式下限 100，DevPanel 範圍 400–4000。
+    - 視窗放大後，新增的遠層圖塊畫到近層前面：改成每層一個容器。
+    - `blendHeight` 大於帶寬時混合窗重疊、顏色硬跳：每個交界的半寬不超過兩側帶寬的一半。
+    - 暴風在預警途中淡出又回來，會跳過冷卻立刻再預警：中斷時重設等待時間。新增 `weather.reset()`，重生、傳送、換世界時呼叫。
+    - 「Random seed」不會換剪影：改成 `parallax.rebuild(seed)`。
+    - AudioContext 還在 suspended 時音效會排隊，恢復時一起爆出：只在 running 時播放。
+    - 衝刺撞地沒有聲音：`dash:impact` 接上落地音。
+  - 採用並直接修正（在瀏覽器驗證）：
+    - 第一下就按靜音會漏出約 20 ms 的聲音：改成先靜音再解鎖。
+    - 粒子與光束跟牆鐘時間走：改用模擬時間，頓幀和暫停時一起凍結。
+    - DevPanel 調整靜音鈕樣式沒有反應：改成即時套用。
+    - 跳過只在解鎖時才會用到的 `bufferDuration`。
+    - 開放各生態帶的 `fromAltitude`；Go 按鈕改在點擊當下才計算目標海拔。
+    - 密度類數值（值為 1）被當成整數滑桿：改給明確的 0–1 範圍，天氣與 atmosphere 也有完整的範圍表。
+    - 草葉只看枝尖判斷可見：改成同時看枝基與枝尖。
+    - `gustTilt` 每次呼叫都配置新物件：改用暫存物件。
+    - 寫死的常數（落雷門檻、靜電、閃電、濕亮、草葉擺動、樹冠團塊數、靜音圖示比例）全部移進 config；`sheenWidth` 改名為 `sheenInset`，並新增 `sheenStroke`。
+  - 不採用：「沒有目標時不要播抓鉤發射音」。空揮時的咻聲是刻意保留的操作回饋，讓玩家知道點擊有被接收但範圍內沒有錨點。
+
+### [待驗證]（請在你自己的瀏覽器確認手感）
+- **生態帶轉換**：用 DevPanel 的海拔滑桿從 0 慢慢拉到 5000，背景、剪影、樹幹顏色應該連續漸變，不能突然跳色；交界處的樹幹不應出現接縫。
+- **雷雨手感**：在山巔站在樹枝上左右跑，起步與煞車明顯變滑；看到靜電火花後約 1.2 秒落雷，畫面閃白加震動。抓地力 0.35 是否太滑：**待你在山巔試跑後決定**（2026-12-20），決定後只需改 `weather.config.json` 的 `storm.grip`。
+- **音效**：第一次點擊後應該聽到風聲；跑快或滑翔時風聲變大變尖、越高越明顯；抓鉤、命中、衝刺、落地各有音效；M 鍵或左下角按鈕可以靜音。
+
+### [下一步]
+- 風之種子收集與能力解鎖（`abilities.config.json` 的解鎖條件）、二段衝刺，或依你的規劃
+- 之後：手把支援
+- **落雷機制（2026-12-20 決定：維持現狀）**：目前只有預警、閃光與震動，不會打到玩家；下一步再決定要不要做成影響玩家的機制（例如擊落、掉能量）
+
+---
+
 ## 里程碑 4（第一部分）：風之衝刺 + 風之能量 + 擠壓拉伸（2026-12-20）
 
 ### [已完成]
@@ -51,7 +110,7 @@
 - **落地壓扁**：從高處掉下來時角色應該被壓扁一下再彈回；衝刺撞地時有一下停格加震動。
 - **平衡（已決定，2026-12-20 試玩確認）**：維持每段滯空 1 次衝刺（`dash.airDashes` = 1）、一次扣半條能量。之後做「二段衝刺」解鎖時把 `airDashes` 調成 2
 
-### [下一步]
+### [下一步]（生態帶、天氣與音效已於里程碑 4 第二部分完成）
 - **Milestone 4 第二部分**：風之種子收集與能力解鎖（`abilities.config.json` 的解鎖條件）、二段衝刺與「滑翔氣流視覺化」能力，或依你的規劃
 - 之後：`BiomeManager`（海拔色票插值）、手把支援、Web Audio 程序化音效（衝刺、落地、能量補充都已經有事件可接）
 

@@ -1,0 +1,73 @@
+{
+  "master": {
+    "volume": 0.6,
+    "muted": false,
+    "muteSmoothing": 0.02
+  },
+  "wind": {
+    "minGain": 0.02,
+    "maxGain": 0.35,
+    "speedForMax": 1400,
+    "altitudeGain": 0.12,
+    "altitudeForMax": 6000,
+    "minFrequency": 250,
+    "maxFrequency": 1600,
+    "q": 0.8,
+    "glideBoost": 1.3,
+    "smoothing": 0.08,
+    "bufferDuration": 4,
+    "seed": 1337
+  },
+  "grappleFire": {
+    "duration": 0.14,
+    "chirpStartFreq": 320,
+    "chirpEndFreq": 960,
+    "chirpDuration": 0.11,
+    "chirpAttack": 0.005,
+    "chirpGain": 0.22,
+    "whooshStartFreq": 700,
+    "whooshEndFreq": 2400,
+    "whooshQ": 1.6,
+    "whooshAttack": 0.012,
+    "whooshGain": 0.18
+  },
+  "grappleHit": {
+    "duration": 0.18,
+    "carrierStartFreq": 260,
+    "carrierEndFreq": 65,
+    "pitchDropDuration": 0.07,
+    "modulatorFreq": 190,
+    "modulatorIndex": 220,
+    "modulatorDecay": 0.05,
+    "thunkAttack": 0.003,
+    "thunkGain": 0.38,
+    "clickFrequency": 2200,
+    "clickQ": 1.4,
+    "clickAttack": 0.002,
+    "clickDuration": 0.035,
+    "clickGain": 0.24
+  },
+  "dash": {
+    "duration": 0.22,
+    "attack": 0.01,
+    "startFrequency": 2800,
+    "endFrequency": 320,
+    "q": 2,
+    "gain": 0.32,
+    "panAmount": 0.6
+  },
+  "land": {
+    "minSpeed": 180,
+    "maxSpeed": 1200,
+    "minGain": 0.08,
+    "maxGain": 0.42,
+    "duration": 0.18,
+    "attack": 0.004,
+    "thumpStartFreq": 150,
+    "thumpEndFreq": 45,
+    "thumpDropDuration": 0.09,
+    "rustleFrequency": 700,
+    "rustleQ": 1,
+    "rustleGainScale": 0.35
+  }
+}

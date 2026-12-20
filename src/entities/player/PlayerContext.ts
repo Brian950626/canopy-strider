@@ -75,4 +75,6 @@ export interface PlayerContext {
   airDashesLeft: number;
   /** Set by landFrom for PlayerEntity to report: the downward speed just before landing. */
   landing: { speed: number; fromDash: boolean } | null;
+  /** Footing: 1 dry; lower when wet (WeatherSystem.grip) scales ground acceleration and braking. */
+  grip: number;
 }

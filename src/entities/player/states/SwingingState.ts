@@ -78,7 +78,7 @@ export const SwingingState: PlayerState<PlayerContext> = {
       const lengthRate = (length - lengthBefore) / h;
 
       // External forces: running on the swamp, or pumping in the air; gravity; drag.
-      if (body.supportId === GROUND_ID) body.vel.x = groundControl(body.vel.x, axis, p, h);
+      if (body.supportId === GROUND_ID) body.vel.x = groundControl(body.vel.x, axis, p, h, ctx.grip);
       else body.vel.x += s.pumpAccel * axis * h;
       body.vel.y += gravity * h;
       const keep = Math.max(1 - s.drag * h, 0);
