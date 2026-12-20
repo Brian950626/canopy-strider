@@ -139,11 +139,15 @@ export class WeatherRenderer {
     // Grass on branch tops, leaning toward the coming gust.
     const gr = this.grass.clear();
     for (const branch of tree.branches) {
-      // Visible if any part of the branch is: test the span between its base and its tip.
-      const base = branch.points[0]!;
-      const tip = branch.points[branch.points.length - 1]!;
+      // Visible if any part of the branch is: all its points, so a crossbar's arch or a droop counts.
+      let high = Infinity;
+      let low = -Infinity;
+      for (const p of branch.points) {
+        high = Math.min(high, p.y);
+        low = Math.max(low, p.y);
+      }
       const margin = s.grassHeight;
-      if (Math.max(base.y, tip.y) < view.top - margin || Math.min(base.y, tip.y) > view.bottom + margin) continue;
+      if (low < view.top - margin || high > view.bottom + margin) continue;
       const n = Math.max(0, Math.round(s.grassPerBranch));
       for (let k = 0; k < n; k++) {
         const idx = Math.min(branch.points.length - 1, Math.floor(((k + 0.5) / n) * branch.points.length));

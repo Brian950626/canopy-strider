@@ -67,6 +67,8 @@ export class TreeRenderer {
   private readonly rootLayer = new Graphics({ label: 'aerial-roots' });
   private readonly trunkLayer = new Graphics({ label: 'trunk' });
   private readonly hollowLayer = new Graphics({ label: 'hollows' });
+  /** Crossbars pass in front of the trunk: the player walks across them over it. */
+  private readonly crossbarLayer = new Graphics({ label: 'crossbars' });
   private readonly groundLayer = new Graphics({ label: 'ground' });
   private readonly anchorLayer = new Graphics({ label: 'anchors' });
   /** Camera zoom the anchors are sized for, and what they were last drawn from. */
@@ -83,6 +85,7 @@ export class TreeRenderer {
       this.rootLayer,
       this.trunkLayer,
       this.hollowLayer,
+      this.crossbarLayer,
       this.groundLayer,
       this.anchorLayer,
     );
@@ -150,6 +153,7 @@ export class TreeRenderer {
     const g = this.twigLayer;
     g.clear();
     for (const b of tree.branches) {
+      if (b.kind === 'crossbar') continue; // both its ends are tips, and neither reaches past the bar
       const end = b.points[b.points.length - 1];
       const tip = b.anchorIds.map((id) => tree.anchors[id]).find((a) => a?.kind === 'tip');
       if (!end || !tip || Math.hypot(tip.x - end.x, tip.y - end.y) < 1) continue;
@@ -246,10 +250,11 @@ export class TreeRenderer {
   }
 
   private drawBranches(branches: Branch[], paletteAt: PaletteAt): void {
-    const g = this.branchLayer;
-    g.clear();
+    this.branchLayer.clear();
+    this.crossbarLayer.clear();
 
     for (const b of branches) {
+      const g = b.kind === 'crossbar' ? this.crossbarLayer : this.branchLayer;
       const palette = paletteAt(b.altitude);
       const { upper, lower, centre } = branchOutline(b);
       g.poly([...upper, ...reversePairs(lower)]).fill(palette.branch);
@@ -260,6 +265,9 @@ export class TreeRenderer {
       const tip = b.points[b.points.length - 1];
       const tipWidth = b.widths[b.widths.length - 1];
       if (tip && tipWidth) g.circle(tip.x, tip.y, tipWidth / 2).fill(palette.branch);
+      // A crossbar's left end is an end too (a limb's base is hidden in the trunk).
+      const start = b.points[0];
+      if (b.kind === 'crossbar' && start) g.circle(start.x, start.y, b.widths[0]! / 2).fill(palette.branch);
     }
   }
 

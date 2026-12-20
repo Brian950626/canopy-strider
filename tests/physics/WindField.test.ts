@@ -183,6 +183,31 @@ describe('WindField, review fixes', () => {
     field.rebuild(9, { ...STRAIGHT, trunkX: () => 500 });
     expect(field.thermals.map((t) => t.x)).toEqual(before.map((x) => x + 500));
   });
+
+  it('adds the tree’s fixed updrafts (gap columns) without moving the seeded ones', () => {
+    const updraft = { x: 900, baseAltitude: 2000, height: 1200, radius: 260, strength: 600 };
+    const plain = new WindField(quiet(), 5, STRAIGHT);
+    const field = new WindField(quiet(), 5, { ...STRAIGHT, updrafts: [updraft] });
+    expect(field.thermals.slice(0, plain.thermals.length)).toEqual(plain.thermals);
+    expect(field.thermals).toHaveLength(plain.thermals.length + 1);
+    expect(field.thermals.at(-1)).toMatchObject(updraft);
+    expect(field.thermalLift(900, -2600, 1)).toBeCloseTo(600, 6); // core, mid-column, no pulse
+    field.rebuild(5, { ...STRAIGHT, updrafts: [] });
+    expect(field.thermals).toHaveLength(plain.thermals.length);
+  });
+
+  it('keeps a steady updraft at full strength with no pulse or swirl, so a gap can always be ridden', () => {
+    const updraft = { x: 900, baseAltitude: 2000, height: 1200, radius: 260, strength: 600, steady: true };
+    const w = quiet((s) => {
+      s.thermalPulse = 2; // would swing a normal column down to nothing
+      s.swirlStrength = 200;
+    });
+    const field = new WindField(w, 5, { ...STRAIGHT, updrafts: [updraft] });
+    for (let t = 0; t < 20; t += 0.37) {
+      expect(field.thermalLift(900, -2600, t)).toBeCloseTo(600, 6);
+      expect(field.sample(900, -2600, t).x).toBeCloseTo(0, 6);
+    }
+  });
 });
 
 describe('WindField.thermalLift', () => {

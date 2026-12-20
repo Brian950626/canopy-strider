@@ -16,6 +16,7 @@ import { PlayerEntity } from './entities/player/PlayerEntity';
 import { CollisionSystem } from './physics/CollisionSystem';
 import { WindField, type WindLayout } from './physics/WindField';
 import { AirflowSight } from './rendering/AirflowSight';
+import { UpdraftRenderer } from './rendering/UpdraftRenderer';
 import { AmbientParticles } from './rendering/AmbientParticles';
 import { Camera } from './rendering/Camera';
 import { CollectibleRenderer } from './rendering/CollectibleRenderer';
@@ -76,13 +77,16 @@ async function bootstrap(): Promise<void> {
   const weatherView = new WeatherRenderer(config.render.weatherView, config.weather);
   app.stage.addChildAt(parallax.view, 0);
   app.stage.addChild(weatherView.screenView);
-  world.addChild(treeRenderer.view, weatherView.worldView, windRenderer.view, parallax.particleView, playerRenderer.view);
+  // The gaps' rising wisps sit over the tree (a column may rise up the trunk face) and under the player.
+  const updraftView = new UpdraftRenderer(config.render.updraftView);
+  world.addChild(treeRenderer.view, updraftView.view, weatherView.worldView, windRenderer.view, parallax.particleView, playerRenderer.view);
 
   let tree: TreeData = generateTree(config.world);
   const windLayout = (): WindLayout => ({
     groundY: tree.groundY,
     topAltitude: tree.height,
     trunkX: (altitude) => trunkAt(tree, altitude).x,
+    updrafts: tree.terrain.updrafts, // the open gaps' steady columns
   });
   const windSeed = () => config.world.seed ^ WIND_SEED_SALT;
   const wind = new WindField(config.physics.wind, windSeed(), windLayout());
@@ -466,6 +470,7 @@ async function bootstrap(): Promise<void> {
     particles.update(simDt, viewRect, sample.atmosphere, weather.gustTilt(wind, renderCamera.x, centreY, player.time));
     parallax.renderParticles(particles, sample);
     weatherView.render(weather, sample, tree, wind, viewRect, app.screen.width, app.screen.height, player.time, boltTarget);
+    updraftView.render(tree.terrain.updrafts, tree.groundY, viewRect, simNow);
     collectibles.step(simDt);
     collectibles.render(seedField.spots, (id) => seedField.isCollected(id), summitPoint, simNow);
     airflow.update(simDt, run.has('airflowSight') && player.state === 'gliding');

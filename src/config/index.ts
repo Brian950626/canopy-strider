@@ -37,6 +37,7 @@ export type ArchetypeConfig = WorldConfig['archetypes'][ArchetypeId];
 export type TrunkConfig = ArchetypeConfig['trunk'];
 export type BranchConfig = ArchetypeConfig['branches'];
 export type DecorConfig = ArchetypeConfig['decor'];
+export type TerrainConfig = ArchetypeConfig['terrain'];
 export type GroundConfig = WorldConfig['ground'];
 export type CameraConfig = WorldConfig['camera'];
 

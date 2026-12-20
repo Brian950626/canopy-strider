@@ -14,7 +14,8 @@ import { clamp, type Vec2 } from '../core/MathUtils';
 import { SeededRandom } from '../core/SeededRandom';
 import { trunkAt, type Branch, type TreeData } from './TreeGenerator';
 
-export type SeedKind = 'perch' | 'air';
+/** perch: over a branch top; air: off a branch tip; lift: up an open gap's updraft. */
+export type SeedKind = 'perch' | 'air' | 'lift';
 
 export interface SeedSpot {
   id: number;
@@ -22,7 +23,7 @@ export interface SeedSpot {
   y: number;
   altitude: number;
   kind: SeedKind;
-  /** The branch it belongs to (a perch above it, or an air seed off its tip). */
+  /** The branch it belongs to (a perch above it, or an air seed off its tip); -1 for a lift seed. */
   branchId: number;
 }
 
@@ -64,6 +65,20 @@ export function placeSeeds(tree: TreeData, s: AbilitiesConfig['seeds'], summit: 
   for (let i = 0; i < count; i++) {
     const lo = from + i * slice;
     const hi = lo + slice;
+    // A slice centred in an open gap has no branch to tie to: its seed rides the gap's updraft.
+    const mid = (lo + hi) / 2;
+    const gap = tree.terrain.gaps.findIndex((g) => mid > g.from && mid < g.to);
+    const lift = gap >= 0 ? tree.terrain.updrafts[gap] : undefined;
+    if (lift && lift.strength > 0) {
+      const g = tree.terrain.gaps[gap]!;
+      const inset = clamp(s.liftInset, 0, (g.to - g.from) / 2);
+      const altitude = clamp(mid, g.from + inset, g.to - inset);
+      if (altitude <= ceiling) {
+        const edge = Math.max(halfWidth - s.pickupRadius, 0);
+        spots.push({ id: spots.length, x: clamp(lift.x, -edge, edge), y: tree.groundY - altitude, altitude, kind: 'lift', branchId: -1 });
+        continue;
+      }
+    }
     const inSlice = tree.branches.filter((b) => b.altitude >= lo && b.altitude < hi);
     const candidates = inSlice.length > 0 ? inSlice : [nearest(tree.branches, (lo + hi) / 2)];
     const start = Math.floor(rng.next() * candidates.length);
@@ -73,7 +88,8 @@ export function placeSeeds(tree: TreeData, s: AbilitiesConfig['seeds'], summit: 
     for (let k = 0; k < candidates.length && !placed; k++) {
       const branch = candidates[(start + k) % candidates.length]!;
       for (const kind of (preferPerch ? ['perch', 'air'] : ['air', 'perch']) as SeedKind[]) {
-        const pos = kind === 'perch' ? perchOver(tree, branch, s, rng) : offTip(branch, s, rng, halfWidth);
+        if (kind === 'air' && branch.kind === 'crossbar') continue; // its ends are decks over and under gaps
+        const pos = kind === 'perch' ? perchOver(tree, branch, s, rng) : offTip(tree, branch, s, rng, halfWidth);
         if (fits(pos)) {
           placed = { pos, kind, branch };
           break;
@@ -82,10 +98,10 @@ export function placeSeeds(tree: TreeData, s: AbilitiesConfig['seeds'], summit: 
     }
     if (!placed) {
       // Nothing in this slice fits under the ceiling: an air seed off the highest branch that does.
-      const low = tree.branches.filter((b) => b.points[b.points.length - 1]!.y >= tree.groundY - ceiling);
+      const low = tree.branches.filter((b) => b.kind !== 'crossbar' && b.points[b.points.length - 1]!.y >= tree.groundY - ceiling);
       if (low.length === 0) continue;
       const branch = nearest(low, ceiling);
-      placed = { pos: offTip(branch, s, rng, halfWidth), kind: 'air', branch };
+      placed = { pos: offTip(tree, branch, s, rng, halfWidth), kind: 'air', branch };
       if (!fits(placed.pos)) continue;
     }
     const { pos, kind, branch } = placed;
@@ -122,12 +138,13 @@ function perchOver(tree: TreeData, branch: Branch, s: AbilitiesConfig['seeds'], 
 }
 
 /** Out past the tip, away from the trunk, slightly below it; inside the world. */
-function offTip(branch: Branch, s: AbilitiesConfig['seeds'], rng: SeededRandom, halfWidth: number): Vec2 {
+function offTip(tree: TreeData, branch: Branch, s: AbilitiesConfig['seeds'], rng: SeededRandom, halfWidth: number): Vec2 {
   const tip = branch.points[branch.points.length - 1]!;
   const offset = rng.range(Math.max(Math.min(s.airOffsetMin, s.airOffsetMax), 0), Math.max(s.airOffsetMin, s.airOffsetMax, 0));
   const drop = rng.range(Math.max(Math.min(s.airDropMin, s.airDropMax), 0), Math.max(s.airDropMin, s.airDropMax, 0));
   const edge = Math.max(halfWidth - s.pickupRadius, 0);
-  return { x: clamp(tip.x + branch.side * offset, -edge, edge), y: tip.y + drop };
+  // Never into the swamp (a low droop's tip is close to it).
+  return { x: clamp(tip.x + branch.side * offset, -edge, edge), y: Math.min(tip.y + drop, tree.groundY - s.pickupRadius) };
 }
 
 export class SeedField {

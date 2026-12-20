@@ -75,6 +75,49 @@ describe.each(ARCHETYPES)('placeSeeds (%s)', (archetype) => {
     }
   });
 
+  it('keeps a lift seed inside a short gap, and puts none up a column with no lift', () => {
+    const config = createConfig();
+    config.world.archetype = archetype;
+    config.world.archetypes[archetype].terrain.gapHeight = 120; // shorter than twice the inset
+    const short = generateTree(config.world);
+    const summit = summitAltitude(short, config.world.summit);
+    for (const s of placeSeeds(short, config.abilities.seeds, summit, 1337, config.world.ground.halfWidth).filter((x) => x.kind === 'lift')) {
+      expect(short.terrain.gaps.some((g) => s.altitude >= g.from && s.altitude <= g.to)).toBe(true);
+    }
+    const calm = createConfig();
+    calm.world.archetype = archetype;
+    calm.world.archetypes[archetype].terrain.gapLiftStrength = 0;
+    const still = generateTree(calm.world);
+    const spots = placeSeeds(still, calm.abilities.seeds, summitAltitude(still, calm.world.summit), 1337, calm.world.ground.halfWidth);
+    expect(spots.some((x) => x.kind === 'lift')).toBe(false);
+  });
+
+  it('never drops an air seed into the swamp, nor off a crossbar into a gap', () => {
+    for (const seed of [1337, 42, 7, 2026, 99, 31337]) {
+      const { tree, spots, settings } = setup(seed, archetype);
+      for (const s of spots.filter((x) => x.kind === 'air')) {
+        expect(s.y).toBeLessThanOrEqual(tree.groundY - settings.pickupRadius);
+        expect(tree.branches[s.branchId]!.kind).not.toBe('crossbar');
+      }
+    }
+  });
+
+  it('puts the seed of a slice that falls in an open gap up its updraft (a reward for riding it)', () => {
+    const { tree, spots, settings, config } = setup(1337, archetype);
+    // A perch seed may float just over the launch deck at the gap's bottom edge.
+    const overDeck = settings.hoverMax + config.world.archetypes[archetype].terrain.crossbarArch + 20;
+    tree.terrain.gaps.forEach((g, i) => {
+      const u = tree.terrain.updrafts[i]!;
+      const inGap = spots.filter((s) => s.altitude > g.from + overDeck && s.altitude < g.to);
+      expect(inGap.length, `gap ${i}`).toBeGreaterThan(0);
+      for (const s of inGap) {
+        expect(s.kind).toBe('lift');
+        expect(s.branchId).toBe(-1);
+        expect(Math.abs(s.x - u.x)).toBeLessThan(u.radius / 2); // in the strong core
+      }
+    });
+  });
+
   it('puts air seeds out beyond a branch tip and never above it', () => {
     const { tree, spots, settings } = setup(1337, archetype);
     const airs = spots.filter((s) => s.kind === 'air');
@@ -126,13 +169,14 @@ describe('placeSeeds near the summit and at slider extremes', () => {
     const tree = generateTree(config.world);
     const s = { ...config.abilities.seeds, perchShare: 0, airDropMin: 0, airDropMax: 0, airOffsetMin: 9000, airOffsetMax: 9000 };
     const summit = summitAltitude(tree, config.world.summit);
-    for (const spot of placeSeeds(tree, s, summit, 1, config.world.ground.halfWidth)) {
+    // Air seeds only: a lift seed rides a gap's updraft and has no branch tip to drop from.
+    for (const spot of placeSeeds(tree, s, summit, 1, config.world.ground.halfWidth).filter((x) => x.kind === 'air')) {
       const branch = tree.branches.find((b) => b.id === spot.branchId)!;
       expect(spot.y).toBeCloseTo(branch.points[branch.points.length - 1]!.y, 6); // drop 0
       expect(Math.abs(spot.x)).toBeLessThanOrEqual(config.world.ground.halfWidth);
     }
     const flipped = { ...config.abilities.seeds, perchShare: 0, airDropMin: 200, airDropMax: 50 };
-    const drops = placeSeeds(tree, flipped, summit, 1, config.world.ground.halfWidth).map((spot) => {
+    const drops = placeSeeds(tree, flipped, summit, 1, config.world.ground.halfWidth).filter((x) => x.kind === 'air').map((spot) => {
       const branch = tree.branches.find((b) => b.id === spot.branchId)!;
       return spot.y - branch.points[branch.points.length - 1]!.y;
     });

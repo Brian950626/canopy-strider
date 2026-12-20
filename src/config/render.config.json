@@ -202,6 +202,18 @@
     "alpha": 0.85,
     "iconScale": 0.45
   },
+  "updraftView": {
+    "color": "#c8f7ff",
+    "alpha": 0.5,
+    "streaks": 5,
+    "spread": 0.7,
+    "dashLength": 80,
+    "dashSpacing": 200,
+    "speed": 260,
+    "width": 9,
+    "wave": 14,
+    "edgeFade": 0.15
+  },
   "airflow": {
     "radius": 320,
     "spacing": 56,

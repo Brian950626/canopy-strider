@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { createConfig, type ArchetypeId, type WorldConfig } from '../../src/config';
+import { InputManager } from '../../src/core/InputManager';
+import { PlayerEntity } from '../../src/entities/player/PlayerEntity';
+import { CollisionSystem } from '../../src/physics/CollisionSystem';
+import { WindField } from '../../src/physics/WindField';
 import { archetypeOf, generateTree, nextArchetype, trunkAt, type TreeData } from '../../src/world/TreeGenerator';
 
 const ARCHETYPES = Object.keys(createConfig().world.archetypes) as ArchetypeId[];
@@ -14,6 +18,56 @@ function worldConfig(mutate?: (cfg: WorldConfig) => void, archetype?: ArchetypeI
 const altitudeOf = (tree: TreeData, y: number) => tree.groundY - y;
 /** The route test only counts anchors this much closer than the grapple's full range. */
 const ROUTE_MARGIN = 60;
+
+/**
+ * How high a climber gets, conservatively: grapple only within maxRange minus a margin, from
+ * where it hangs reeled all the way in (swing.minLength under an anchor) or stands on the
+ * branch of an anchor it reached (swung up onto it), body centre half a height over the top.
+ * With `glide`, it may also glide into a gap updraft it is beside, ride it to the top of its
+ * unfaded part, and from there glide down onto any branch in reach below (it rose up through
+ * them: tops are one-way). Returns the highest anchor reached and the top anchor's altitude.
+ */
+function climbRoute(tree: TreeData, glide: boolean): { highest: number; top: number; reach: number } {
+  const { grapple, player, swing, wind } = createConfig().physics;
+  const reach = grapple.maxRange - ROUTE_MARGIN;
+  const alt = (a: { y: number }) => altitudeOf(tree, a.y);
+  const top = Math.max(...tree.anchors.map(alt));
+  // From the swamp, walk under any anchor low enough to hook.
+  const reached = new Set(tree.anchors.filter((a) => alt(a) - player.height / 2 <= reach).map((a) => a.id));
+  const queue = [...reached];
+  const ridden = new Set<number>();
+  const landed = new Set<number>();
+  const standOn = (branchId: number) => {
+    if (landed.has(branchId)) return;
+    landed.add(branchId);
+    for (const p of tree.branches[branchId]!.points) hookFrom({ x: p.x, y: p.y - player.height / 2 });
+  };
+  const hookFrom = (from: { x: number; y: number }) => {
+    for (const b of tree.anchors) {
+      if (reached.has(b.id) || b.y >= from.y || Math.hypot(b.x - from.x, b.y - from.y) > reach) continue;
+      reached.add(b.id);
+      queue.push(b.id);
+    }
+    if (!glide) return;
+    tree.terrain.updrafts.forEach((u, i) => {
+      const fade = wind.thermalEdgeFade * u.height;
+      const a = altitudeOf(tree, from.y);
+      if (ridden.has(i) || u.strength <= 0 || Math.abs(from.x - u.x) > reach || a < u.baseAltitude + fade || a > u.baseAltitude + u.height - fade) return;
+      ridden.add(i);
+      const top = { x: u.x, y: tree.groundY - (u.baseAltitude + u.height - fade) };
+      hookFrom(top);
+      for (const b of tree.branches) {
+        if (b.points.some((q) => q.y > top.y && Math.hypot(q.x - top.x, q.y - top.y) <= reach)) standOn(b.id);
+      }
+    });
+  };
+  while (queue.length > 0) {
+    const a = tree.anchors[queue.pop()!]!;
+    hookFrom({ x: a.x, y: a.y + swing.minLength });
+    for (const p of tree.branches[a.branchId]!.points) hookFrom({ x: p.x, y: p.y - player.height / 2 });
+  }
+  return { highest: Math.max(...[...reached].map((id) => alt(tree.anchors[id]!))), top, reach };
+}
 const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / Math.max(xs.length, 1);
 
 describe('archetypes', () => {
@@ -31,6 +85,14 @@ describe('archetypes', () => {
     const cfg = worldConfig((c) => ((c as { archetype: string }).archetype = 'nope'));
     expect(archetypeOf(cfg)).toBe(cfg.archetypes.banyan);
     expect(generateTree(cfg).archetype).toBe('banyan');
+  });
+
+  it('keeps every open gap below the storm band, where a glider in it has no cover from lightning', () => {
+    const config = createConfig();
+    for (const id of ARCHETYPES) {
+      const { trunk, terrain } = config.world.archetypes[id];
+      expect(Math.max(terrain.gapFrom, terrain.gapTo) * trunk.height, id).toBeLessThanOrEqual(config.weather.storm.fromAltitude);
+    }
   });
 
   it('cycles to the next archetype and wraps around', () => {
@@ -110,10 +172,11 @@ describe.each(ARCHETYPES)('generateTree (%s)', (id) => {
       const cfg = make();
       const { trunk, branches: b } = archetypeOf(cfg);
       const tree = generateTree(cfg);
-      const span = trunk.height - b.topMargin - b.startAltitude;
+      const gapSpan = tree.terrain.gaps.reduce((s, g) => s + (g.to - g.from), 0);
+      const span = trunk.height - b.topMargin - b.startAltitude - gapSpan;
       for (const [side, scale] of [[-1, b.leftSpacingScale], [1, b.rightSpacingScale]] as const) {
         const expected = span / (b.spacing * scale);
-        const count = tree.branches.filter((x) => x.side === side).length;
+        const count = tree.branches.filter((x) => x.side === side && x.kind !== 'crossbar').length;
         expect(count, `side ${side}`).toBeGreaterThan(expected * 0.7);
         expect(count, `side ${side}`).toBeLessThan(expected * 1.4);
       }
@@ -123,7 +186,7 @@ describe.each(ARCHETYPES)('generateTree (%s)', (id) => {
       for (let seed = 1; seed <= 10; seed++) {
         const cfg = make((c) => (c.seed = seed));
         const tree = generateTree(cfg);
-        for (const b of tree.branches) {
+        for (const b of tree.branches.filter((x) => x.kind !== 'crossbar')) {
           const base = b.points[0]!;
           const tip = b.points.at(-1)!;
           const atBase = trunkAt(tree, altitudeOf(tree, base.y));
@@ -135,20 +198,21 @@ describe.each(ARCHETYPES)('generateTree (%s)', (id) => {
       }
     });
 
-    it('grows branches outward and upward from their base', () => {
+    it('grows limbs outward and upward from their base, and droops outward and down', () => {
       const tree = generateTree(make());
-      for (const b of tree.branches) {
+      for (const b of tree.branches.filter((x) => x.kind !== 'crossbar')) {
         const base = b.points[0]!;
         const tip = b.points.at(-1)!;
         expect(Math.sign(tip.x - base.x)).toBe(b.side);
-        expect(tip.y).toBeLessThanOrEqual(base.y);
+        if (b.kind === 'limb') expect(tip.y).toBeLessThanOrEqual(base.y);
+        else expect(tip.y).toBeGreaterThan(base.y);
       }
     });
 
     it('tapers branch width from base to tip', () => {
       const cfg = make();
       const tree = generateTree(cfg);
-      for (const b of tree.branches) {
+      for (const b of tree.branches.filter((x) => x.kind !== 'crossbar')) {
         expect(b.widths).toHaveLength(b.points.length);
         expect(b.widths[0]).toBeCloseTo(archetypeOf(cfg).branches.baseThickness, 6);
         expect(b.widths.at(-1)).toBeCloseTo(archetypeOf(cfg).branches.tipThickness, 6);
@@ -161,7 +225,7 @@ describe.each(ARCHETYPES)('generateTree (%s)', (id) => {
       const tree = generateTree(cfg);
       const byId = new Map(tree.anchors.map((a) => [a.id, a]));
       expect(byId.size).toBe(tree.anchors.length);
-      for (const b of tree.branches) {
+      for (const b of tree.branches.filter((x) => x.kind !== 'crossbar')) {
         const anchors = b.anchorIds.map((aid) => byId.get(aid)!);
         for (const a of anchors) expect(a.branchId).toBe(b.id);
         const tip = anchors.find((a) => a.kind === 'tip');
@@ -181,7 +245,8 @@ describe.each(ARCHETYPES)('generateTree (%s)', (id) => {
           archetypeOf(c).branches.midAnchorT = 0.1;
         });
         const tree = generateTree(cfg);
-        for (const a of tree.anchors.filter((x) => x.kind === 'mid')) {
+        // Crossbars cross the trunk front on purpose: only side limbs keep their anchors clear of it.
+        for (const a of tree.anchors.filter((x) => x.kind === 'mid' && tree.branches[x.branchId]!.kind !== 'crossbar')) {
           const atMid = trunkAt(tree, altitudeOf(tree, a.y));
           const side = tree.branches[a.branchId]!.side;
           expect(side * (a.x - atMid.x) - atMid.halfWidth, `seed ${seed} anchor ${a.id}`).toBeGreaterThanOrEqual(
@@ -192,34 +257,160 @@ describe.each(ARCHETYPES)('generateTree (%s)', (id) => {
     });
   });
 
-  it('has a grapple route from the swamp to the top anchors (10 seeds)', () => {
-    // Conservative: grapple only within maxRange minus a margin, from where the player hangs
-    // reeled all the way in (swing.minLength under an anchor) or stands on the branch of an
-    // anchor it reached (swung up onto it), body centre half a height over the top.
-    const { grapple, player, swing } = createConfig().physics;
-    const reach = grapple.maxRange - ROUTE_MARGIN;
+  it('has a route from the swamp to the top anchors, gliding up the gap updrafts (10 seeds)', () => {
     for (let seed = 1; seed <= 10; seed++) {
       const tree = generateTree(make((c) => (c.seed = seed)));
-      const alt = (a: { y: number }) => altitudeOf(tree, a.y);
-      const top = Math.max(...tree.anchors.map(alt));
-      // From the swamp, walk under any anchor low enough to hook.
-      const reached = new Set(tree.anchors.filter((a) => alt(a) - player.height / 2 <= reach).map((a) => a.id));
-      const queue = [...reached];
-      const hookFrom = (from: { x: number; y: number }) => {
-        for (const b of tree.anchors) {
-          if (reached.has(b.id) || b.y >= from.y || Math.hypot(b.x - from.x, b.y - from.y) > reach) continue;
-          reached.add(b.id);
-          queue.push(b.id);
-        }
-      };
-      while (queue.length > 0) {
-        const a = tree.anchors[queue.pop()!]!;
-        hookFrom({ x: a.x, y: a.y + swing.minLength });
-        for (const p of tree.branches[a.branchId]!.points) hookFrom({ x: p.x, y: p.y - player.height / 2 });
-      }
-      const highest = Math.max(...[...reached].map((id) => alt(tree.anchors[id]!)));
+      const { highest, top, reach } = climbRoute(tree, true);
       expect(highest, `seed ${seed}: stuck at ${Math.round(highest)} of ${Math.round(top)}`).toBeGreaterThanOrEqual(top - reach);
     }
+  });
+
+  it('cannot be climbed past the first gap by grapple alone (the gaps are real)', () => {
+    const tree = generateTree(make());
+    const first = tree.terrain.gaps[0];
+    if (!first) return; // an archetype with no gaps
+    expect(climbRoute(tree, false).highest).toBeLessThan(first.to);
+  });
+
+  describe('terrain', () => {
+    const cfg = make();
+    const t = archetypeOf(cfg).terrain;
+    const tree = generateTree(cfg);
+    const fade = createConfig().physics.wind.thermalEdgeFade;
+
+    it('cuts the configured open gaps inside their band, apart from each other', () => {
+      expect(tree.terrain.gaps).toHaveLength(t.gapCount);
+      let last = -Infinity;
+      for (const g of tree.terrain.gaps) {
+        expect(g.to - g.from).toBeCloseTo(t.gapHeight, 6);
+        expect(g.from).toBeGreaterThanOrEqual(t.gapFrom * tree.height - 1e-6);
+        expect(g.to).toBeLessThanOrEqual(t.gapTo * tree.height + 1e-6);
+        expect(g.from).toBeGreaterThan(last);
+        last = g.to;
+      }
+    });
+
+    it('leaves nothing to stand on or hook inside a gap but the decks at its edges', () => {
+      for (const g of tree.terrain.gaps) {
+        for (const b of tree.branches) {
+          if (b.kind === 'crossbar' && (Math.abs(b.altitude - g.from) < 1 || Math.abs(b.altitude - g.to) < 1)) continue;
+          for (const p of b.points) {
+            const alt = altitudeOf(tree, p.y);
+            expect(alt > g.from && alt < g.to, `branch ${b.id} at ${Math.round(alt)} in gap ${g.from}-${g.to}`).toBe(false);
+          }
+        }
+        for (const a of tree.anchors) {
+          const alt = altitudeOf(tree, a.y);
+          expect(alt > g.from + t.crossbarArch && alt < g.to, `anchor ${a.id}`).toBe(false);
+        }
+      }
+    });
+
+    it('lays a crossbar deck at the bottom and top edge of each gap, reaching past both sides of the trunk', () => {
+      const decks = tree.branches.filter((b) => b.kind === 'crossbar');
+      expect(decks.length).toBeGreaterThanOrEqual(2 * t.gapCount + t.crossbarCount * 0.5);
+      for (const g of tree.terrain.gaps) {
+        for (const edge of [g.from, g.to]) expect(decks.some((d) => Math.abs(d.altitude - edge) < 1), `deck at ${edge}`).toBe(true);
+      }
+      const world = new CollisionSystem(tree, createConfig().world.ground);
+      for (const d of decks) {
+        const at = trunkAt(tree, d.altitude);
+        const xs = d.points.map((p) => p.x);
+        expect(Math.min(...xs)).toBeLessThan(at.x - at.halfWidth - t.crossbarReach * 0.5);
+        expect(Math.max(...xs)).toBeGreaterThan(at.x + at.halfWidth + t.crossbarReach * 0.5);
+        expect(world.surfaceY(d.id, at.x), `deck ${d.id} walkable over the trunk`).not.toBeNull();
+        expect(d.anchorIds.length).toBeGreaterThanOrEqual(2);
+      }
+    });
+
+    it('raises an updraft through every gap, its faded ends outside the gap', () => {
+      expect(tree.terrain.updrafts).toHaveLength(t.gapCount);
+      tree.terrain.gaps.forEach((g, i) => {
+        const u = tree.terrain.updrafts[i]!;
+        expect(u.baseAltitude + fade * u.height).toBeLessThanOrEqual(g.from);
+        expect(u.baseAltitude + u.height - fade * u.height).toBeGreaterThanOrEqual(g.to);
+        expect(u.strength).toBe(t.gapLiftStrength);
+        expect(u.steady).toBe(true); // no pulse or swirl: a mandatory gap must always be rideable
+        expect(Math.abs(u.x - trunkAt(tree, (g.from + g.to) / 2).x)).toBeCloseTo(t.gapLiftOffset, 0);
+      });
+    });
+
+    it('droops a little under droopChance of its limbs (20 seeds), never into the swamp', () => {
+      // A share over many seeds: one tree may have none, or twice as many, by chance alone.
+      let droops = 0;
+      let limbs = 0;
+      for (let seed = 1; seed <= 20; seed++) {
+        const each = generateTree(make((c) => (c.seed = seed)));
+        for (const b of each.branches.filter((x) => x.kind !== 'crossbar')) {
+          limbs++;
+          if (b.kind !== 'droop') continue;
+          droops++;
+          for (const p of b.points) expect(p.y).toBeLessThanOrEqual(each.groundY);
+        }
+      }
+      // Never two in a row: a little under droopChance, never over it (none at all at 0).
+      if (t.droopChance === 0) expect(droops).toBe(0);
+      else expect(droops / limbs).toBeGreaterThan(t.droopChance * 0.6);
+      expect(droops / limbs).toBeLessThanOrEqual(t.droopChance + 0.03);
+      const none = generateTree(make((c) => (archetypeOf(c).terrain.droopChance = 0)));
+      expect(none.branches.some((b) => b.kind === 'droop')).toBe(false);
+    });
+
+    it('never droops two side limbs in a row, so one side always keeps its rung (10 seeds)', () => {
+      for (let seed = 1; seed <= 10; seed++) {
+        const side = generateTree(make((c) => (c.seed = seed))).branches.filter((b) => b.kind !== 'crossbar');
+        for (let i = 1; i < side.length; i++) {
+          expect(side[i]!.kind === 'droop' && side[i - 1]!.kind === 'droop', `seed ${seed} branch ${side[i]!.id}`).toBe(false);
+        }
+      }
+    });
+
+    it('keeps gaps inside the branch band and no bar inside another gap, even at slider extremes', () => {
+      for (const extreme of [
+        (tt: WorldConfig['archetypes']['banyan']['terrain']) => Object.assign(tt, { gapFrom: 0, gapTo: 1 }),
+        (tt: WorldConfig['archetypes']['banyan']['terrain']) => Object.assign(tt, { gapFrom: 0.8, gapTo: 0.2 }), // swapped
+        (tt: WorldConfig['archetypes']['banyan']['terrain']) => Object.assign(tt, { gapCount: 6, gapHeight: 700, gapApproachDrop: 800, crossbarCount: 12 }),
+        (tt: WorldConfig['archetypes']['banyan']['terrain']) => Object.assign(tt, { crossbarReach: 0, crossbarArch: 200, gapHeight: 300 }),
+      ]) {
+        const cfg = make((c) => extreme(archetypeOf(c).terrain));
+        const { branches: b, trunk: tr } = archetypeOf(cfg);
+        const each = generateTree(cfg);
+        for (const g of each.terrain.gaps) {
+          expect(g.from).toBeGreaterThanOrEqual(b.startAltitude);
+          expect(g.to).toBeLessThanOrEqual(tr.height - b.topMargin);
+          for (const bar of each.branches.filter((x) => x.kind === 'crossbar')) {
+            const ownEdge = Math.abs(bar.altitude - g.from) < 1 || Math.abs(bar.altitude - g.to) < 1;
+            if (ownEdge) continue;
+            for (const p of bar.points) {
+              const alt = altitudeOf(each, p.y);
+              expect(alt > g.from && alt < g.to, `bar ${bar.id} at ${Math.round(alt)} in ${Math.round(g.from)}-${Math.round(g.to)}`).toBe(false);
+            }
+          }
+        }
+      }
+    });
+
+    it('never droops the top limb of a side, where the summit is measured', () => {
+      const tree = generateTree(make((c) => (archetypeOf(c).terrain.droopChance = 1)));
+      for (const side of [-1, 1] as const) {
+        const limbs = tree.branches.filter((x) => x.side === side && x.kind !== 'crossbar');
+        expect(limbs.at(-1)!.kind, `side ${side}`).toBe('limb');
+      }
+    });
+
+    it('can turn every terrain feature off', () => {
+      const flat = generateTree(
+        make((c) => {
+          const tt = archetypeOf(c).terrain;
+          tt.gapCount = 0;
+          tt.crossbarCount = 0;
+          tt.droopChance = 0;
+        }),
+      );
+      expect(flat.terrain.gaps).toEqual([]);
+      expect(flat.terrain.updrafts).toEqual([]);
+      expect(flat.branches.every((b) => b.kind === 'limb')).toBe(true);
+    });
   });
 
   describe('robustness against DevPanel edits', () => {
@@ -304,9 +495,10 @@ describe.each(ARCHETYPES)('generateTree (%s)', (id) => {
 describe('archetype traits', () => {
   const trees = Object.fromEntries(ARCHETYPES.map((id) => [id, generateTree(worldConfig(undefined, id))])) as Record<ArchetypeId, TreeData>;
   const widthOf = (t: TreeData) => mean(t.trunk.map((s) => s.halfWidth));
-  const lengthOf = (t: TreeData) => mean(t.branches.map((b) => b.length));
+  const limbsOf = (t: TreeData) => t.branches.filter((b) => b.kind === 'limb'); // traits of the plain limbs
+  const lengthOf = (t: TreeData) => mean(limbsOf(t).map((b) => b.length));
   const riseOf = (t: TreeData) =>
-    mean(t.branches.map((b) => Math.abs(b.points.at(-1)!.y - b.points[0]!.y) / Math.abs(b.points.at(-1)!.x - b.points[0]!.x)));
+    mean(limbsOf(t).map((b) => Math.abs(b.points.at(-1)!.y - b.points[0]!.y) / Math.abs(b.points.at(-1)!.x - b.points[0]!.x)));
   const swingOf = (t: TreeData) => Math.max(...t.trunk.map((s) => s.x)) - Math.min(...t.trunk.map((s) => s.x));
 
   it('A banyan: the thickest trunk and the longest, flattest branches', () => {
@@ -341,16 +533,17 @@ describe('archetype traits', () => {
   it('B spiral fir: a thin trunk swinging in a wide S, short branches strictly alternating sides', () => {
     const { banyan, spiralFir } = trees;
     expect(swingOf(spiralFir)).toBeGreaterThan(swingOf(banyan) * 2);
+    const sideBranches = spiralFir.branches.filter((b) => b.kind !== 'crossbar');
     let flips = 0;
-    for (let i = 1; i < spiralFir.branches.length; i++) if (spiralFir.branches[i]!.side !== spiralFir.branches[i - 1]!.side) flips++;
-    expect(flips / (spiralFir.branches.length - 1)).toBeGreaterThan(0.85);
+    for (let i = 1; i < sideBranches.length; i++) if (sideBranches[i]!.side !== sideBranches[i - 1]!.side) flips++;
+    expect(flips / (sideBranches.length - 1)).toBeGreaterThan(0.85);
   });
 
   it('B spiral fir: anchors far past its short branch tips (wide-span swings) and needle tiers up the trunk', () => {
     const tree = trees.spiralFir;
     const reach = createConfig().world.archetypes.spiralFir.branches.anchorReach;
     expect(reach).toBeGreaterThan(100);
-    expect(tree.anchors.every((a) => a.kind === 'tip')).toBe(true);
+    expect(tree.anchors.filter((a) => tree.branches[a.branchId]!.kind !== 'crossbar').every((a) => a.kind === 'tip')).toBe(true);
     expect(tree.decor.tiers.length).toBeGreaterThan(10);
     for (const t of tree.decor.tiers) {
       expect(t.height).toBeGreaterThan(0);
@@ -361,10 +554,19 @@ describe('archetype traits', () => {
     expect(tree.decor.hollows).toEqual([]);
   });
 
+  it('B spiral fir: leaves its open gaps clear of needle tiers, so they read as open', () => {
+    const tree = trees.spiralFir;
+    expect(tree.terrain.gaps.length).toBeGreaterThan(0);
+    for (const t of tree.decor.tiers) {
+      const centre = altitudeOf(tree, t.y) + t.height / 2;
+      expect(tree.terrain.gaps.some((g) => centre > g.from && centre < g.to)).toBe(false);
+    }
+  });
+
   it('C wind hollow: a dense short side and a sparse long side', () => {
     const tree = trees.windHollow;
-    const left = tree.branches.filter((b) => b.side === -1);
-    const right = tree.branches.filter((b) => b.side === 1);
+    const left = tree.branches.filter((b) => b.side === -1 && b.kind !== 'crossbar');
+    const right = tree.branches.filter((b) => b.side === 1 && b.kind !== 'crossbar');
     expect(left.length).toBeGreaterThan(right.length * 1.8);
     expect(mean(right.map((b) => b.length))).toBeGreaterThan(mean(left.map((b) => b.length)) * 1.5);
   });
@@ -439,5 +641,45 @@ describe('trunkAt', () => {
   it('clamps below the ground and above the top', () => {
     expect(trunkAt(tree, -500).x).toBeCloseTo(tree.trunk[0]!.x, 9);
     expect(trunkAt(tree, 1e9).halfWidth).toBeCloseTo(tree.trunk.at(-1)!.halfWidth, 9);
+  });
+});
+
+describe('gap updrafts carry a steering glider', () => {
+  const DT = 1 / 60;
+
+  it.each(ARCHETYPES)('%s: from just over the launch deck to above the gap', (id) => {
+    const config = createConfig();
+    config.world.archetype = id;
+    const tree = generateTree(config.world);
+    const gap = tree.terrain.gaps[0];
+    const u = tree.terrain.updrafts[0];
+    if (!gap || !u) return;
+    // Live wind: the gusts stay on; the gap's own column is steady (no pulse, no swirl).
+    const wind = new WindField(config.physics.wind, 1, {
+      groundY: tree.groundY,
+      topAltitude: tree.height,
+      trunkX: (a) => trunkAt(tree, a).x,
+      updrafts: tree.terrain.updrafts,
+    });
+    const { glide, dash, energy } = config.abilities;
+    const world = new CollisionSystem(tree, config.world.ground);
+    const player = new PlayerEntity({ ...config.physics, glide, dash, energy }, world, tree.anchors, { wind });
+    const input = new InputManager(config.physics.input);
+    player.spawn(u.x, tree.groundY - (gap.from + 60));
+    input.press('jump');
+    let best = 0;
+    let held: 'left' | 'right' | null = null;
+    for (let i = 0; i < 8 / DT; i++) {
+      const want = player.body.pos.x > u.x ? 'left' : 'right'; // keep circling back to the core
+      if (held !== want) {
+        if (held) input.release(held);
+        input.press(want);
+        held = want;
+      }
+      input.beginStep(DT);
+      player.update(DT, input, { x: 0, y: 0 });
+      best = Math.max(best, tree.groundY - player.feetY);
+    }
+    expect(best).toBeGreaterThan(gap.to);
   });
 });

@@ -12,7 +12,8 @@
  * Pure data, no rendering: TreeRenderer, CollisionSystem and the grapple read the output.
  * Coordinates are world pixels with Pixi's y-down convention; altitude = groundY - y.
  */
-import type { ArchetypeConfig, ArchetypeId, BranchConfig, DecorConfig, TrunkConfig, WorldConfig } from '../config';
+import type { ArchetypeConfig, ArchetypeId, BranchConfig, DecorConfig, TerrainConfig, TrunkConfig, WorldConfig } from '../config';
+import type { Updraft } from '../physics/WindField';
 import { DEG_TO_RAD, TAU, clamp, lerp, type Vec2 } from '../core/MathUtils';
 import { SeededRandom } from '../core/SeededRandom';
 
@@ -35,8 +36,16 @@ export interface Anchor {
   y: number;
 }
 
+/**
+ * limb: grows out of the trunk and up; droop: grows out and down (a lower ledge);
+ * crossbar: one long limb across the front of the trunk, reaching past both sides,
+ * walkable all the way over (its "base" is its left end, so side is 1).
+ */
+export type BranchKind = 'limb' | 'droop' | 'crossbar';
+
 export interface Branch {
   id: number;
+  kind: BranchKind;
   /** -1 grows to the left of the trunk, 1 to the right. */
   side: -1 | 1;
   /** Altitude where the branch leaves the trunk. */
@@ -93,6 +102,19 @@ export interface TreeDecor {
   barkTint: number;
 }
 
+/** An open band of altitude with nothing to stand on or hook but the decks at its edges. */
+export interface Gap {
+  from: number;
+  to: number;
+}
+
+/** The climbing terrain beyond the branches: open gaps and the steady updraft through each. */
+export interface TreeTerrain {
+  gaps: Gap[];
+  /** One per gap, in the same order; WindField adds them as steady columns. */
+  updrafts: Updraft[];
+}
+
 export interface TreeData {
   seed: number;
   archetype: ArchetypeId;
@@ -102,6 +124,7 @@ export interface TreeData {
   branches: Branch[];
   anchors: Anchor[];
   decor: TreeDecor;
+  terrain: TreeTerrain;
 }
 
 export type TreeGenConfig = Pick<WorldConfig, 'seed' | 'groundY' | 'archetype' | 'archetypes'>;
@@ -115,6 +138,14 @@ const MAX_CLEARANCE_ATTEMPTS = 8;
 const MIN_TIER_SPACING = 40;
 /** Decorrelates the decor stream from the trunk and branch stream. */
 const DECOR_SEED_SALT = 0xdec0;
+/** Decorrelates the terrain stream (gaps, droops, crossbars, updrafts). */
+const TERRAIN_SEED_SALT = 0x7e44a;
+// Terrain shape constants (proportions, not tuning knobs).
+const GAP_SLOT_SPREAD: readonly [number, number] = [0.25, 0.75]; // where in its slot a gap may sit
+const CROSSBAR_REACH_SPREAD: readonly [number, number] = [0.85, 1]; // share of crossbarReach per end
+const CROSSBAR_SEGMENTS = 12;
+const CROSSBAR_END_WIDTH = 0.45; // end thickness as a share of the middle's
+const CROSSBAR_MID_ANCHORS: readonly number[] = [0.25, 0.75]; // along the bar, besides both ends
 // Shape constants of the decor (proportions, not tuning knobs).
 const ROOT_SPAN: readonly [number, number] = [0.25, 0.92]; // where along a branch roots hang
 const CANOPY_T = 0.6; // canopy clump centre, along the branch
@@ -151,9 +182,17 @@ export function generateTree(cfg: TreeGenConfig): TreeData {
   const rng = new SeededRandom(cfg.seed);
   const profile = createTrunkProfile(arch.trunk, rng);
   const trunk = sampleTrunk(profile, arch.trunk.sampleSpacing, cfg.groundY);
-  const { branches, anchors } = growBranches(arch.branches, profile, cfg.groundY, rng);
-  const decor = growDecor(arch.decor, profile, branches, cfg.groundY, new SeededRandom(cfg.seed ^ DECOR_SEED_SALT));
-  return { seed: cfg.seed, archetype, groundY: cfg.groundY, height: profile.height, trunk, branches, anchors, decor };
+  // Terrain has its own stream: gaps, droops, crossbars and updrafts never move the limbs' rolls.
+  const terrainRng = new SeededRandom(cfg.seed ^ TERRAIN_SEED_SALT);
+  const gaps = placeGaps(arch.terrain, arch.branches, profile.height, terrainRng);
+  const shapes = [
+    ...growLimbs(arch.branches, arch.terrain, gaps, profile, cfg.groundY, rng, terrainRng),
+    ...layCrossbars(arch.branches, arch.terrain, gaps, profile, cfg.groundY, terrainRng),
+  ];
+  const { branches, anchors } = assemble(shapes);
+  const updrafts = raiseUpdrafts(arch.terrain, gaps, profile, terrainRng);
+  const decor = growDecor(arch.decor, profile, branches, gaps, cfg.groundY, new SeededRandom(cfg.seed ^ DECOR_SEED_SALT));
+  return { seed: cfg.seed, archetype, groundY: cfg.groundY, height: profile.height, trunk, branches, anchors, decor, terrain: { gaps, updrafts } };
 }
 
 /** Trunk centre x and half-width at an altitude, interpolated from the samples. */
@@ -214,14 +253,70 @@ function sampleTrunk(profile: TrunkProfile, sampleSpacing: number, groundY: numb
   return samples;
 }
 
-function growBranches(
+/**
+ * Open gaps: `gapCount` bands of `gapHeight`, one per equal slot of [gapFrom, gapTo] of the
+ * height, each kept in the middle half of its slot so neighbouring gaps never touch.
+ */
+function placeGaps(t: TerrainConfig, b: BranchConfig, height: number, rng: SeededRandom): Gap[] {
+  const count = Math.max(0, Math.round(t.gapCount));
+  const gapHeight = Math.max(t.gapHeight, 0);
+  if (count === 0 || gapHeight === 0) return [];
+  // Inside the branch band, so every gap has room for its decks under and over it.
+  const lo = Math.max(clamp(Math.min(t.gapFrom, t.gapTo), 0, 1) * height, b.startAltitude);
+  const hi = Math.min(clamp(Math.max(t.gapFrom, t.gapTo), 0, 1) * height, height - b.topMargin);
+  const slot = (hi - lo) / count;
+  if (slot < gapHeight) return []; // no room for them (a short or edited tree): no gaps at all
+  const gaps: Gap[] = [];
+  for (let k = 0; k < count; k++) {
+    const from = lo + k * slot + (slot - gapHeight) * rng.range(GAP_SLOT_SPREAD[0], GAP_SLOT_SPREAD[1]);
+    gaps.push({ from, to: from + gapHeight });
+  }
+  return gaps;
+}
+
+/** True when an altitude is strictly inside any gap. */
+function inGap(gaps: readonly Gap[], altitude: number): boolean {
+  return gaps.some((g) => altitude > g.from && altitude < g.to);
+}
+
+/** A branch's geometry before ids are given out. */
+interface Shaped extends BranchShape {
+  kind: BranchKind;
+  side: -1 | 1;
+  altitude: number;
+}
+
+/** Ids by altitude: branches in order, anchors in branch order. */
+function assemble(shapes: Shaped[]): { branches: Branch[]; anchors: Anchor[] } {
+  const branches: Branch[] = [];
+  const anchors: Anchor[] = [];
+  shapes.sort((p, q) => p.altitude - q.altitude || p.side - q.side);
+  for (const s of shapes) {
+    const id = branches.length;
+    const anchorIds: number[] = [];
+    for (const [kind, p] of s.anchorPoints) {
+      anchors.push({ id: anchors.length, branchId: id, kind, x: p.x, y: p.y });
+      anchorIds.push(anchors.length - 1);
+    }
+    branches.push({ id, kind: s.kind, side: s.side, altitude: s.altitude, length: s.length, points: s.points, widths: s.widths, anchorIds });
+  }
+  return { branches, anchors };
+}
+
+/**
+ * Limbs out of the trunk on each side, `droopChance` of them drooping. None starts in a gap,
+ * and one that would reach into a gap (a point or an anchor) is left out.
+ */
+function growLimbs(
   b: BranchConfig,
+  t: TerrainConfig,
+  gaps: readonly Gap[],
   profile: TrunkProfile,
   groundY: number,
   rng: SeededRandom,
-): { branches: Branch[]; anchors: Anchor[] } {
-  const branches: Branch[] = [];
-  const anchors: Anchor[] = [];
+  terrainRng: SeededRandom,
+): Shaped[] {
+  const out: Shaped[] = [];
 
   const minLength = Math.max(Math.min(b.minLength, b.maxLength), 1);
   const maxLength = Math.max(b.minLength, b.maxLength, 1);
@@ -246,25 +341,113 @@ function growBranches(
       const bend = rng.range(-1, 1) * b.curvature;
       const lengthRoll = rng.range(minLength, maxLength) * lengthScale;
       const altitude = clamp(b.startAltitude + (i + offset + shift) * step, b.startAltitude, topAltitude);
-      rolls.push({ altitude, side, angle, bend, lengthRoll, segments });
+      // Droop rolls come from the terrain stream, drawn for every slot so one never shifts another.
+      const top = b.startAltitude + (i + 1 + offset) * step > topAltitude; // a side's last slot
+      const droop = terrainRng.range(0, 1) < t.droopChance && !top;
+      const droopAngle = terrainRng.range(Math.min(t.droopMinDeg, t.droopMaxDeg), Math.max(t.droopMinDeg, t.droopMaxDeg)) * DEG_TO_RAD;
+      rolls.push({ altitude, side, angle: droop ? droopAngle : angle, riseAngle: angle, bend, lengthRoll, segments, droop });
     }
   }
-  rolls.sort((p, q) => p.altitude - q.altitude || p.side - q.side);
 
-  for (const roll of rolls) {
+  // Up the tree in order: a droop sits lower than its slot, so two in a row (one per side)
+  // would leave a band with no rung on either side; the second grows up instead.
+  rolls.sort((p, q) => p.altitude - q.altitude || p.side - q.side);
+  let lastDroop = false;
+  for (const wanted of rolls) {
+    if (inGap(gaps, wanted.altitude)) continue;
+    const roll: BranchRoll = wanted.droop && lastDroop ? { ...wanted, droop: false, angle: wanted.riseAngle } : wanted;
     const shape = shapeBranch(b, profile, groundY, roll);
     if (!shape) continue;
-    const id = branches.length;
-    const anchorIds: number[] = [];
-    for (const [kind, p] of shape.anchorPoints) {
-      const anchor: Anchor = { id: anchors.length, branchId: id, kind, x: p.x, y: p.y };
-      anchors.push(anchor);
-      anchorIds.push(anchor.id);
-    }
-    branches.push({ id, side: roll.side, altitude: roll.altitude, length: shape.length, points: shape.points, widths: shape.widths, anchorIds });
+    const reachesIn = [...shape.points, ...shape.anchorPoints.map(([, p]) => p)].some((p) => inGap(gaps, groundY - p.y));
+    if (reachesIn) continue;
+    out.push({ ...shape, kind: roll.droop ? 'droop' : 'limb', side: roll.side, altitude: roll.altitude });
+    lastDroop = roll.droop;
   }
+  return out;
+}
 
-  return { branches, anchors };
+/**
+ * Crossbars: per gap, an approach bar `gapApproachDrop` under it (both side ladders meet it,
+ * since limbs reaching into the gap are left out), a launch deck at its bottom edge and a
+ * landing deck at its top edge; then `crossbarCount` more spread up the climb, moved just
+ * above or below a gap they would cut into. Only within the branch band of the trunk.
+ */
+function layCrossbars(
+  b: BranchConfig,
+  t: TerrainConfig,
+  gaps: readonly Gap[],
+  profile: TrunkProfile,
+  groundY: number,
+  rng: SeededRandom,
+): Shaped[] {
+  const lo = b.startAltitude;
+  const hi = profile.height - b.topMargin;
+  const approach = Math.max(t.gapApproachDrop, 0);
+  const arch = Math.max(t.crossbarArch, 0);
+  // A bar at altitude a spans [a, a + arch]; it cuts into any gap it overlaps inside, but
+  // a launch deck may arch into the gap it launches into.
+  const overlaps = (a: number, g: Gap) => a < g.to && a + arch > g.from;
+  const cutsInto = (a: number, own?: Gap) => gaps.some((g) => g !== own && overlaps(a, g));
+  const out: Shaped[] = [];
+  const lay = (altitude: number | null) => {
+    // Draw both ends' reach every time so a moved or skipped bar never shifts the next one.
+    const left = Math.max(t.crossbarReach, 0) * rng.range(CROSSBAR_REACH_SPREAD[0], CROSSBAR_REACH_SPREAD[1]);
+    const right = Math.max(t.crossbarReach, 0) * rng.range(CROSSBAR_REACH_SPREAD[0], CROSSBAR_REACH_SPREAD[1]);
+    if (altitude === null || altitude < lo || altitude > hi) return;
+    out.push({ ...shapeCrossbar(t, profile, groundY, altitude, left, right), kind: 'crossbar', side: 1, altitude });
+  };
+  for (const g of gaps) {
+    if (approach > 0) lay(cutsInto(g.from - approach) ? null : g.from - approach);
+    lay(cutsInto(g.from, g) ? null : g.from);
+    lay(cutsInto(g.to) ? null : g.to);
+  }
+  const extra = Math.max(0, Math.round(t.crossbarCount));
+  for (let k = 0; k < extra; k++) {
+    let altitude = lo + ((hi - lo) * (k + 0.5)) / extra;
+    const g = gaps.find((x) => overlaps(altitude, x));
+    if (g) {
+      // Just above the landing deck, or else below the approach bar; nowhere if both cut in.
+      const half = (g.to - g.from) / 2;
+      const choices = [g.to + half, g.from - approach - half - arch].filter((a) => a >= lo && a <= hi && !cutsInto(a));
+      altitude = choices[0] ?? Number.NaN;
+    }
+    lay(Number.isNaN(altitude) ? null : altitude);
+  }
+  return out;
+}
+
+/** One long, slightly arched limb across the trunk front, `left` and `right` px past its edges. */
+function shapeCrossbar(t: TerrainConfig, profile: TrunkProfile, groundY: number, altitude: number, left: number, right: number): BranchShape {
+  const at = profile.at(altitude);
+  const x0 = at.x - at.halfWidth - left;
+  const x1 = at.x + at.halfWidth + right;
+  const thickness = Math.max(t.crossbarThickness, 1);
+  const point = (u: number): Vec2 => ({ x: lerp(x0, x1, u), y: groundY - altitude - Math.max(t.crossbarArch, 0) * Math.sin(Math.PI * u) });
+  const points: Vec2[] = [];
+  const widths: number[] = [];
+  for (let i = 0; i <= CROSSBAR_SEGMENTS; i++) {
+    const u = i / CROSSBAR_SEGMENTS;
+    points.push(point(u));
+    widths.push(Math.max(lerp(thickness, thickness * CROSSBAR_END_WIDTH, Math.abs(2 * u - 1)), 1));
+  }
+  const anchorPoints: [AnchorKind, Vec2][] = [['tip', points[0]!], ...CROSSBAR_MID_ANCHORS.map((u): [AnchorKind, Vec2] => ['mid', point(u)]), ['tip', points[points.length - 1]!]];
+  return { length: x1 - x0, points, widths, anchorPoints };
+}
+
+/** A steady updraft through each gap, `gapLiftOffset` beside the trunk, its faded ends outside. */
+function raiseUpdrafts(t: TerrainConfig, gaps: readonly Gap[], profile: TrunkProfile, rng: SeededRandom): Updraft[] {
+  const margin = Math.max(t.gapLiftMargin, 0);
+  return gaps.map((g) => {
+    const side = rng.range(0, 1) < 0.5 ? -1 : 1;
+    return {
+      x: profile.at((g.from + g.to) / 2).x + side * Math.max(t.gapLiftOffset, 0),
+      baseAltitude: g.from - margin,
+      height: g.to - g.from + 2 * margin,
+      radius: Math.max(t.gapLiftRadius, 1),
+      strength: Math.max(t.gapLiftStrength, 0),
+      steady: true,
+    };
+  });
 }
 
 interface BranchRoll {
@@ -274,6 +457,10 @@ interface BranchRoll {
   bend: number;
   lengthRoll: number;
   segments: number;
+  /** Grows down (a lower ledge) instead of up. */
+  droop: boolean;
+  /** The upward angle it was rolled, used when a droop is turned back into a limb. */
+  riseAngle: number;
 }
 
 interface BranchShape {
@@ -343,11 +530,12 @@ function reachPast(tip: Vec2, control: Vec2, reach: number, groundY: number): Ve
 }
 
 /** Decoration for the archetype, from its own stream; every list empty where the feature is off. */
-function growDecor(d: DecorConfig, profile: TrunkProfile, branches: Branch[], groundY: number, rng: SeededRandom): TreeDecor {
+function growDecor(d: DecorConfig, profile: TrunkProfile, branches: Branch[], gaps: readonly Gap[], groundY: number, rng: SeededRandom): TreeDecor {
   const decor: TreeDecor = { roots: [], canopy: [], tiers: [], hollows: [], barkTint: clamp(d.barkTint, 0, 1) };
   const rootCount = Math.max(0, Math.round(d.rootsPerBranch));
 
   for (const b of branches) {
+    if (b.kind === 'crossbar') continue; // decor grows on limbs; a bar-long canopy would be a wall
     // Aerial roots hang from the underside of long branches, never into the swamp.
     if (rootCount > 0 && b.length >= d.rootMinBranchLength) {
       for (let i = 0; i < rootCount; i++) {
@@ -376,6 +564,7 @@ function growDecor(d: DecorConfig, profile: TrunkProfile, branches: Branch[], gr
       const altitude = (i + 0.5) * spacing;
       const halfWidth = Math.max(lerp(d.tierBaseWidth, d.tierTopWidth, altitude / profile.height), 1);
       const twist = clamp(d.tierTwist, 0, halfWidth * 0.9) * Math.sin(i * TIER_TWIST_STEP + phase);
+      if (inGap(gaps, altitude + d.tierHeight / 2)) continue; // an open gap shows as a window in the needles
       decor.tiers.push({ x: profile.at(altitude).x + twist, y: groundY - altitude, halfWidth, height: d.tierHeight });
     }
   }

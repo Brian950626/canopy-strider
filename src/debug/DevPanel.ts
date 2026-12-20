@@ -131,6 +131,26 @@ const BRANCH_RANGES: Record<string, Range> = {
   anchorReach: [0, 600, 5], // tip anchor this far past the tip (spiral fir)
 };
 
+/** Archetype terrain: open gaps with their updrafts, crossbars, droops (0 turns one off). */
+const TERRAIN_RANGES: Record<string, Range> = {
+  gapCount: [0, 6, 1],
+  gapHeight: [0, 2000, 10],
+  gapFrom: [0, 1, 0.01], // share of the tree's height
+  gapTo: [0, 1, 0.01], // keep gaps below the storm band: no cover from lightning in them
+  gapLiftStrength: [0, 1500, 10],
+  gapLiftRadius: [20, 800, 5],
+  gapLiftMargin: [0, 1000, 10], // the column's faded ends must lie outside the gap
+  gapLiftOffset: [0, 1500, 10],
+  gapApproachDrop: [0, 800, 10], // approach bar under a gap: both side ladders meet it
+  crossbarCount: [0, 12, 1],
+  crossbarReach: [0, 1500, 10],
+  crossbarThickness: [2, 80, 1],
+  crossbarArch: [0, 200, 1],
+  droopChance: [0, 1, 0.01],
+  droopMinDeg: [-60, 0, 1],
+  droopMaxDeg: [-60, 0, 1],
+};
+
 /** Archetype decoration (0 turns a feature off). */
 const DECOR_RANGES: Record<string, Range> = {
   rootsPerBranch: [0, 12, 1],
@@ -309,6 +329,7 @@ const SEED_RANGES: Record<string, Range> = {
   airDropMin: [0, 300, 1],
   airDropMax: [0, 300, 1],
   pickupRadius: [2, 80, 1],
+  liftInset: [0, 500, 5], // a lift seed stays this far inside its gap (at most half of it)
 };
 
 const ENERGY_BAR_RANGES: Record<string, Range> = {
@@ -466,6 +487,17 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     streakCount: [0, 24, 1],
     streakLength: [0, 6, 0.05],
     streakWave: [0, 60, 1],
+  },
+  updraftView: {
+    alpha: ALPHA,
+    streaks: [0, 24, 1],
+    spread: [0, 1, 0.01],
+    dashLength: [0, 400, 5],
+    dashSpacing: [20, 800, 5],
+    speed: [0, 1200, 10],
+    width: [0.5, 20, 0.5],
+    wave: [0, 80, 1],
+    edgeFade: [0, 0.5, 0.01],
   },
   airflow: {
     radius: [40, 600, 5], // the streak count grows with (radius / spacing)^2
@@ -759,6 +791,7 @@ export class DevPanel {
     bindValues(f.addFolder({ title: 'trunk', expanded: false }), arch.trunk, TRUNK_RANGES, onWorld);
     bindValues(f.addFolder({ title: 'branches', expanded: false }), arch.branches, BRANCH_RANGES, onWorld);
     bindValues(f.addFolder({ title: 'decor', expanded: false }), arch.decor, DECOR_RANGES, onWorld);
+    bindValues(f.addFolder({ title: 'terrain', expanded: false }), arch.terrain, TERRAIN_RANGES, onWorld);
     this.archetypeFolder = f;
   }
 

@@ -92,6 +92,10 @@ describe('TreeRenderer archetype decor', () => {
     expect(width('hollows')).toBe(0);
   });
 
+  it('draws the crossbars on their own layer in front of the trunk', () => {
+    for (const id of ['banyan', 'spiralFir', 'windHollow'] as const) expect(drawn(id).width('crossbars'), id).toBeGreaterThan(0);
+  });
+
   it('wind hollow: glowing hollows only', () => {
     const { width } = drawn('windHollow');
     expect(width('hollows')).toBeGreaterThan(0);

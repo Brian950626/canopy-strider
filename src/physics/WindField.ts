@@ -32,12 +32,25 @@ export const CALM_WIND: WindSampler = {
   thermalLift: () => 0,
 };
 
+/** A fixed rising column the tree asks for (an open gap's updraft). */
+export interface Updraft {
+  x: number;
+  baseAltitude: number;
+  height: number;
+  radius: number;
+  strength: number;
+  /** No pulse and no swirl: a lift that can always be ridden (gap updrafts). */
+  steady?: boolean;
+}
+
 export interface WindLayout {
   groundY: number;
   /** Highest altitude that gets thermals (the tree's height). */
   topAltitude: number;
   /** Trunk centre x at an altitude; thermals are placed around it. */
   trunkX(altitude: number): number;
+  /** Fixed columns added after the seeded ones (TreeData.terrain.updrafts). */
+  updrafts?: readonly Updraft[];
 }
 
 export interface Thermal {
@@ -49,6 +62,8 @@ export interface Thermal {
   strength: number;
   /** Noise lane for this column's pulse. */
   phase: number;
+  /** Full strength all the time, with no swirl (a gap's updraft). */
+  steady?: boolean;
 }
 
 // Safety floors against degenerate DevPanel values, not tuning parameters.
@@ -59,6 +74,9 @@ const MIN_FADE = 1e-6;
 const GUST_LANE = 71.37;
 /** Decorrelates the noise from the thermal placement stream. */
 const NOISE_SALT = 0x77a1d;
+/** Noise lanes for the tree's fixed updrafts, apart from the seeded columns' (0..1000). */
+const UPDRAFT_PHASE = 2000.5;
+const UPDRAFT_PHASE_STEP = 37.7;
 
 export class WindField implements WindSampler {
   private columns: Thermal[] = [];
@@ -97,6 +115,18 @@ export class WindField implements WindSampler {
       const x = layout.trunkX(baseAltitude + height / 2) + offset;
       this.columns.push({ x, baseAltitude, height, radius, strength, phase });
     }
+    // The tree's own updrafts come last, so they never shift the seeded columns.
+    (layout.updrafts ?? []).forEach((u, i) => {
+      this.columns.push({
+        x: u.x,
+        baseAltitude: u.baseAltitude,
+        height: Math.max(u.height, 0),
+        radius: Math.max(u.radius, MIN_RADIUS),
+        strength: Math.max(u.strength, 0),
+        phase: UPDRAFT_PHASE + i * UPDRAFT_PHASE_STEP,
+        steady: u.steady === true,
+      });
+    });
   }
 
   sample(x: number, y: number, time: number, out: Vec2 = { x: 0, y: 0 }): Vec2 {
@@ -136,10 +166,11 @@ export class WindField implements WindSampler {
       const fadeLength = Math.max(w.thermalEdgeFade * t.height, MIN_FADE);
       const along =
         smoothstep(0, fadeLength, altitude - t.baseAltitude) * smoothstep(0, fadeLength, t.baseAltitude + t.height - altitude);
-      const pulse = Math.max(0, 1 + w.thermalPulse * this.noise.noise2(time * w.thermalPulseSpeed, t.phase));
+      // A steady column (a gap's updraft) neither pulses nor swirls: it must always carry a glider.
+      const pulse = t.steady ? 1 : Math.max(0, 1 + w.thermalPulse * this.noise.noise2(time * w.thermalPulseSpeed, t.phase));
       const envelope = across * along * pulse;
       updraft = Math.max(updraft, t.strength * envelope);
-      swirlEnvelope = Math.max(swirlEnvelope, envelope);
+      if (!t.steady) swirlEnvelope = Math.max(swirlEnvelope, envelope);
     }
     return { updraft, swirlEnvelope };
   }

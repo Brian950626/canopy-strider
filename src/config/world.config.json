@@ -25,8 +25,8 @@
         "sideOffset": 0.5,
         "leftSpacingScale": 1,
         "rightSpacingScale": 1,
-        "minLength": 460,
-        "maxLength": 880,
+        "minLength": 650,
+        "maxLength": 1250,
         "leftLengthScale": 1,
         "rightLengthScale": 1,
         "topLengthScale": 0.75,
@@ -62,6 +62,24 @@
         "hollowWidth": 0.6,
         "hollowHeight": 300,
         "barkTint": 0
+      },
+      "terrain": {
+        "gapCount": 2,
+        "gapHeight": 900,
+        "gapFrom": 0.15,
+        "gapTo": 0.6,
+        "gapLiftStrength": 650,
+        "gapLiftRadius": 300,
+        "gapLiftMargin": 400,
+        "gapLiftOffset": 420,
+        "gapApproachDrop": 320,
+        "crossbarCount": 3,
+        "crossbarReach": 1000,
+        "crossbarThickness": 36,
+        "crossbarArch": 30,
+        "droopChance": 0,
+        "droopMinDeg": -22,
+        "droopMaxDeg": -8
       }
     },
     "spiralFir": {
@@ -73,7 +91,7 @@
         "rootFlare": 70,
         "rootFlareHeight": 260,
         "sampleSpacing": 40,
-        "swayAmplitude": 320,
+        "swayAmplitude": 420,
         "swayWavelength": 9500,
         "wobbleAmplitude": 10,
         "wobbleWavelength": 300
@@ -123,6 +141,24 @@
         "hollowWidth": 0.6,
         "hollowHeight": 300,
         "barkTint": 0
+      },
+      "terrain": {
+        "gapCount": 3,
+        "gapHeight": 780,
+        "gapFrom": 0.12,
+        "gapTo": 0.6,
+        "gapLiftStrength": 650,
+        "gapLiftRadius": 300,
+        "gapLiftMargin": 400,
+        "gapLiftOffset": 380,
+        "gapApproachDrop": 320,
+        "crossbarCount": 0,
+        "crossbarReach": 420,
+        "crossbarThickness": 24,
+        "crossbarArch": 20,
+        "droopChance": 0.3,
+        "droopMinDeg": -32,
+        "droopMaxDeg": -12
       }
     },
     "windHollow": {
@@ -184,6 +220,24 @@
         "hollowWidth": 0.62,
         "hollowHeight": 320,
         "barkTint": 0.6
+      },
+      "terrain": {
+        "gapCount": 2,
+        "gapHeight": 1000,
+        "gapFrom": 0.25,
+        "gapTo": 0.6,
+        "gapLiftStrength": 650,
+        "gapLiftRadius": 300,
+        "gapLiftMargin": 400,
+        "gapLiftOffset": 0,
+        "gapApproachDrop": 320,
+        "crossbarCount": 1,
+        "crossbarReach": 560,
+        "crossbarThickness": 30,
+        "crossbarArch": 40,
+        "droopChance": 0.15,
+        "droopMinDeg": -24,
+        "droopMaxDeg": -8
       }
     }
   },

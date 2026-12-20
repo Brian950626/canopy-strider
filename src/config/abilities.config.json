@@ -43,7 +43,8 @@
     "airOffsetMax": 340,
     "airDropMin": 10,
     "airDropMax": 60,
-    "pickupRadius": 18
+    "pickupRadius": 18,
+    "liftInset": 100
   },
   "unlocks": {
     "doubleDash": {
