@@ -19,6 +19,8 @@ import { SeededRandom } from '../core/SeededRandom';
 
 export interface WindSampler {
   sample(x: number, y: number, time: number, out?: Vec2): Vec2;
+  /** Upward speed of the thermals alone (no gusts), px/s, >= 0. */
+  thermalLift(x: number, y: number, time: number): number;
 }
 
 /** No wind at all (tests, or a world without wind). */
@@ -27,6 +29,7 @@ export const CALM_WIND: WindSampler = {
     out.x = out.y = 0;
     return out;
   },
+  thermalLift: () => 0,
 };
 
 export interface WindLayout {
@@ -103,6 +106,22 @@ export class WindField implements WindSampler {
     out.x = w.baseX + w.gustStrength * this.noise.noise2(gx, gy);
     out.y = w.gustStrength * w.gustVertical * this.noise.noise2(gx + GUST_LANE, gy + GUST_LANE);
 
+    const { updraft, swirlEnvelope } = this.thermalsAt(x, y, time);
+    out.y -= updraft;
+    if (swirlEnvelope > 0) {
+      const altitude = this.groundY - y;
+      const wave = Math.sin((TAU * altitude) / Math.max(w.swirlWavelength, MIN_SPACING) - time * w.swirlSpeed);
+      out.x += w.swirlStrength * wave * swirlEnvelope;
+    }
+    return out;
+  }
+
+  thermalLift(x: number, y: number, time: number): number {
+    return this.thermalsAt(x, y, time).updraft;
+  }
+
+  private thermalsAt(x: number, y: number, time: number): { updraft: number; swirlEnvelope: number } {
+    const w = this.settings;
     const altitude = this.groundY - y;
     let updraft = 0;
     // The swirl follows the strongest column envelope. Taking the max of continuous envelopes
@@ -122,12 +141,7 @@ export class WindField implements WindSampler {
       updraft = Math.max(updraft, t.strength * envelope);
       swirlEnvelope = Math.max(swirlEnvelope, envelope);
     }
-    out.y -= updraft;
-    if (swirlEnvelope > 0) {
-      const wave = Math.sin((TAU * altitude) / Math.max(w.swirlWavelength, MIN_SPACING) - time * w.swirlSpeed);
-      out.x += w.swirlStrength * wave * swirlEnvelope;
-    }
-    return out;
+    return { updraft, swirlEnvelope };
   }
 }
 

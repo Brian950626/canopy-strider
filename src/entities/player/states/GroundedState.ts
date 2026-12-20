@@ -19,11 +19,14 @@ export const GroundedState: PlayerState<PlayerContext> = {
     ctx.dropThroughId = null;
     ctx.dropThroughTimer = 0;
     ctx.glideCharge = 0;
+    ctx.airDashesLeft = ctx.settings.dash.airDashes;
   },
 
   update(ctx, dt) {
     const { body, input, world } = ctx;
     const p = ctx.settings.player;
+    // The dash is an air move: a press on the ground is dropped, not carried into the next jump.
+    input.consumeBuffered('dash');
     const axis = input.axisX();
     body.vel.x = groundControl(body.vel.x, axis, p, dt);
     if (axis !== 0) body.facing = axis;

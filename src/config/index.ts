@@ -23,6 +23,10 @@ export type WindConfig = PhysicsConfig['wind'];
 
 export type AbilitiesConfig = typeof abilitiesJson;
 export type GlideConfig = AbilitiesConfig['glide'];
+export type DashConfig = AbilitiesConfig['dash'];
+export type EnergyConfig = AbilitiesConfig['energy'];
+export type FeelConfig = AbilitiesConfig['feel'];
+export type EnergyBarConfig = AbilitiesConfig['energyBar'];
 
 export type WorldConfig = typeof worldJson;
 export type TrunkConfig = WorldConfig['trunk'];

@@ -1,0 +1,107 @@
+/**
+ * Wind energy: the resource the air dash spends.
+ *
+ * - Each dash costs `dashCost` and starts a cooldown.
+ * - Landing refills (PlayerEntity calls refill(landRefill)); standing on a surface also
+ *   regenerates `groundRegenRate` per second.
+ * - Riding into a thermal (lift at least `thermalThreshold`) pays `thermalEntryRefill` once.
+ *   The bonus re-arms only after `thermalRearmTime` seconds with the lift below
+ *   `thermalRearmLift`: a column whose pulse wobbles around the threshold, or a hop along its
+ *   edge, cannot farm it (hysteresis). Inside a thermal it regenerates `thermalRegenRate`.
+ *
+ * Pure logic, advanced once per fixed step by PlayerEntity.
+ */
+import type { EnergyConfig } from '../../config';
+
+export interface EnergyTickContext {
+  grounded: boolean;
+  /** Thermal updraft at the player, px/s (WindSampler.thermalLift). */
+  thermalLift: number;
+}
+
+/** Absorbs float error in energy and cooldown comparisons. */
+const EPSILON = 1e-9;
+
+export class WindEnergy {
+  private amount: number;
+  private cooldownLeft = 0;
+  private armed = true;
+  private outside = 0;
+
+  constructor(private readonly settings: EnergyConfig) {
+    this.amount = Math.max(settings.max, 0);
+  }
+
+  get value(): number {
+    return this.amount;
+  }
+
+  get max(): number {
+    return Math.max(this.settings.max, 0);
+  }
+
+  /** Seconds until the next dash is allowed. */
+  get cooldown(): number {
+    return this.cooldownLeft;
+  }
+
+  canDash(): boolean {
+    return this.cooldownLeft <= EPSILON && this.canAfford();
+  }
+
+  canAfford(): boolean {
+    return this.amount >= this.settings.dashCost - EPSILON;
+  }
+
+  /** Pay for a dash and start `cooldown`; false (and nothing spent) if it is not affordable. */
+  spendDash(cooldown: number): boolean {
+    if (!this.canAfford()) return false;
+    this.amount = Math.max(this.amount - Math.max(this.settings.dashCost, 0), 0);
+    this.cooldownLeft = Math.max(cooldown, 0);
+    return true;
+  }
+
+  /** Add energy up to max; returns how much was really added (never negative). */
+  refill(amount: number): number {
+    const before = Math.min(this.amount, this.max); // max may have been lowered at run time
+    this.amount = Math.min(before + Math.max(amount, 0), this.max);
+    return this.amount - before;
+  }
+
+  /** Advance one step; returns the thermal entry bonus paid this step (0 if none). */
+  tick(dt: number, ctx: EnergyTickContext): number {
+    const s = this.settings;
+    this.amount = Math.min(this.amount, this.max);
+    this.cooldownLeft -= dt;
+    if (this.cooldownLeft <= EPSILON) this.cooldownLeft = 0; // over, including float residue
+    if (ctx.grounded) this.refill(s.groundRegenRate * dt);
+
+    // Calm air is never a thermal, whatever the threshold.
+    if (ctx.thermalLift <= 0 || ctx.thermalLift < s.thermalThreshold) {
+      // Only clearly-out-of-the-thermal time counts toward re-arming the entry bonus.
+      if (ctx.thermalLift <= s.thermalRearmLift) {
+        this.outside += dt;
+        if (this.outside >= s.thermalRearmTime - EPSILON) this.armed = true;
+      } else {
+        this.outside = 0;
+      }
+      return 0;
+    }
+    this.outside = 0;
+    let bonus = 0;
+    if (this.armed) {
+      this.armed = false;
+      bonus = this.refill(s.thermalEntryRefill);
+    }
+    this.refill(s.thermalRegenRate * dt);
+    return bonus;
+  }
+
+  /** Full, ready and armed (respawn). */
+  reset(): void {
+    this.amount = this.max;
+    this.cooldownLeft = 0;
+    this.armed = true;
+    this.outside = 0;
+  }
+}

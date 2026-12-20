@@ -10,7 +10,7 @@ import { Container, Graphics } from 'pixi.js';
 import type { GrappleConfig, PlayerConfig, RenderConfig } from '../config';
 import type { Vec2 } from '../core/MathUtils';
 import type { PlayerEntity } from '../entities/player/PlayerEntity';
-import type { Ghost } from './JuicyEffects';
+import type { Ghost, Squash } from './JuicyEffects';
 
 export interface PlayerRenderSettings {
   player: Pick<PlayerConfig, 'width' | 'height'>;
@@ -22,7 +22,12 @@ export class PlayerRenderer {
 
   private readonly rangeLayer = new Graphics({ label: 'grapple-range' });
   private readonly ropeLayer = new Graphics({ label: 'vine' });
+  /** figure (at the squash pivot) > axis (θ) > scale (along, across) > unaxis (-θ) > offset > mirror. */
   private readonly figure = new Container({ label: 'figure' });
+  private readonly squashAxis = new Container({ label: 'squash-axis' });
+  private readonly squashScale = new Container({ label: 'squash-scale' });
+  private readonly squashUnaxis = new Container({ label: 'squash-unaxis' });
+  private readonly mirror = new Container({ label: 'mirror' });
   private readonly scarfLayer = new Graphics({ label: 'scarf' });
   private readonly bodyLayer = new Graphics({ label: 'body' });
   private readonly gliderLayer = new Graphics({ label: 'glider' });
@@ -34,7 +39,13 @@ export class PlayerRenderer {
     private readonly style: RenderConfig,
     private readonly settings: PlayerRenderSettings,
   ) {
-    this.figure.addChild(this.scarfLayer, this.bodyLayer, this.gliderLayer);
+    // Squash and stretch act in world orientation, outside the facing mirror, so diagonal
+    // stretches do not flip when the player turns.
+    this.mirror.addChild(this.scarfLayer, this.bodyLayer, this.gliderLayer);
+    this.squashUnaxis.addChild(this.mirror);
+    this.squashScale.addChild(this.squashUnaxis);
+    this.squashAxis.addChild(this.squashScale);
+    this.figure.addChild(this.squashAxis);
     // Afterimages sit behind the figure; the vine is drawn over it so it ends in the hands.
     this.view.addChild(this.rangeLayer, this.trailLayer, this.figure, this.ropeLayer, this.aimLayer);
     this.rebuild();
@@ -74,12 +85,21 @@ export class PlayerRenderer {
     g.stroke({ width: s.strutWidth, color: s.strut, cap: 'round', join: 'round' });
   }
 
-  render(entity: PlayerEntity, alpha: number, time: number, ghosts: readonly Ghost[] = []): void {
+  render(entity: PlayerEntity, alpha: number, time: number, ghosts: readonly Ghost[] = [], squash?: Readonly<Squash>): void {
     const pos = entity.renderPosition(alpha, this.scratch);
     const { vel, facing } = entity.body;
 
-    this.figure.position.set(pos.x, pos.y);
-    this.figure.scale.x = facing;
+    // Pivot: the feet for landings (the soles stay on the ground), the centre for dashes.
+    // On the vine the centre (where the vine ends) must not move, so pivot there.
+    const atFeet = !entity.anchor && (!squash || squash.pivot === 'feet');
+    const pivotDrop = atFeet ? this.settings.player.height / 2 : 0;
+    this.figure.position.set(pos.x, pos.y + pivotDrop);
+    this.mirror.position.set(0, -pivotDrop);
+    this.mirror.scale.x = facing;
+    const angle = squash?.angle ?? 0;
+    this.squashAxis.rotation = angle;
+    this.squashUnaxis.rotation = -angle;
+    this.squashScale.scale.set(squash?.along ?? 1, squash?.across ?? 1);
     const gliding = entity.state === 'gliding';
     this.gliderLayer.visible = gliding;
     // Pitch the canopy with the flight path (mirrored figure space, so |vx|), within maxPitch:

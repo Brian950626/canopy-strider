@@ -184,3 +184,35 @@ describe('WindField, review fixes', () => {
     expect(field.thermals.map((t) => t.x)).toEqual(before.map((x) => x + 500));
   });
 });
+
+describe('WindField.thermalLift', () => {
+  it('is the upward speed of the thermals alone', () => {
+    const field = new WindField(quiet((w) => (w.swirlStrength = 120)), 1, STRAIGHT);
+    const t = field.thermals[0]!;
+    for (const dx of [0, t.radius * 0.4, t.radius * 0.8, t.radius * 1.2]) {
+      expect(field.thermalLift(t.x + dx, midY(t), 2)).toBeCloseTo(-field.sample(t.x + dx, midY(t), 2).y, 9);
+    }
+  });
+
+  it('ignores gusts', () => {
+    const field = new WindField(
+      quiet((w) => {
+        w.gustStrength = 300;
+        w.gustVertical = 1;
+        w.thermalStrengthMin = w.thermalStrengthMax = 0;
+      }),
+      1,
+      STRAIGHT,
+    );
+    let gusty = 0;
+    for (let i = 0; i < 50; i++) {
+      gusty = Math.max(gusty, Math.abs(field.sample(i * 50, -i * 30, i * 0.1).y));
+      expect(field.thermalLift(i * 50, -i * 30, i * 0.1)).toBe(0);
+    }
+    expect(gusty).toBeGreaterThan(10);
+  });
+
+  it('is zero for calm wind', () => {
+    expect(CALM_WIND.thermalLift(0, -100, 1)).toBe(0);
+  });
+});

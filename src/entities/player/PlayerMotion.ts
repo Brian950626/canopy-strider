@@ -2,6 +2,7 @@
  * Small movement helpers shared by the player states.
  */
 import type { PlayerConfig } from '../../config';
+import type { GameEvents } from '../../core/GameEvents';
 import type { Vec2 } from '../../core/MathUtils';
 import type { PlayerContext } from './PlayerContext';
 
@@ -39,19 +40,43 @@ export function landFrom(ctx: PlayerContext, before: Vec2, dt: number): boolean 
     }
   }
   if (!hit) return false;
+  // Recorded before the speed is zeroed, so the landing can be reported with its impact.
+  ctx.landing = { speed: Math.max(body.vel.y, 0), fromDash: false };
   setFeetY(ctx, hit.y);
   body.vel.y = 0;
   body.supportId = hit.id;
   return true;
 }
 
-/** Move horizontally by `dx`, stopping dead at the edge of the swamp. */
-export function moveX(ctx: PlayerContext, dx: number): void {
+/** Move horizontally by `dx`, stopping dead at the edge of the swamp; true if it stopped. */
+export function moveX(ctx: PlayerContext, dx: number): boolean {
   const { body, world } = ctx;
   const next = body.pos.x + dx;
   const clamped = world.clampX(next);
-  if (clamped !== next) body.vel.x = 0;
   body.pos.x = clamped;
+  if (clamped === next) return false;
+  body.vel.x = 0;
+  return true;
+}
+
+export function emit<K extends keyof GameEvents>(ctx: PlayerContext, type: K, payload: GameEvents[K]): void {
+  ctx.events?.emit(type, payload);
+}
+
+/**
+ * Should a buffered dash start now? Checked in the air (Airborne, Gliding).
+ * - Still cooling down: keep the press buffered, it fires when the cooldown ends.
+ * - No air dash left or not enough energy: spend the press and say so ('dash:denied').
+ */
+export function tryDash(ctx: PlayerContext): boolean {
+  const { input, energy } = ctx;
+  if (!input.hasBuffered('dash') || energy.cooldown > 0) return false;
+  input.consumeBuffered('dash');
+  if (ctx.airDashesLeft <= 0 || !energy.canAfford()) {
+    emit(ctx, 'dash:denied', {});
+    return false;
+  }
+  return true;
 }
 
 /** Running on a surface: accelerate toward runSpeed, brake harder when turning or idle. */

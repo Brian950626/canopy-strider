@@ -1,5 +1,62 @@
 # PROGRESS.md — 交接狀態紀錄
 
+## 里程碑 4（第一部分）：風之衝刺 + 風之能量 + 擠壓拉伸（2026-12-20）
+
+### [已完成]
+- **操作**：Shift 或滑鼠右鍵 = 空中衝刺（`dash` 動作，有輸入緩衝）。有按方向鍵就朝 8 方向衝；沒按就朝游標衝（滑鼠用過、且游標不在角色身上時）；否則朝面向衝。
+- `src/entities/player/states/DashingState.ts`
+  - 只能從空中或滑翔狀態發動。
+  - 以 `dash.speed`（1150 px/s）等速飛行 `dash.duration`（0.16 s），重力乘 `dash.gravityScale`（0），結束時保留 `exitSpeedScale`（0.5）的速度。
+  - 起手那一步只做設定、不移動，是刻意的一幀蓄力停頓，搭配起手震動與拉伸。
+  - **每段滯空只能衝 `airDashes`（1）次**，落地或勾住藤蔓才恢復。這是為了不讓「跳＋連續上衝」繞過抓鉤，也預留 SPEC 的「二段衝刺」解鎖。
+  - 衝刺途中可以勾錨點取消，同樣套用 `exitSpeedScale`；只有往下的衝刺會落在樹枝上（水平衝刺穿過枝葉）；衝刺中落地算「命中」；衝到沼澤邊界就提早結束。
+- `src/entities/player/WindEnergy.ts`（純邏輯）
+  - 最大 `max`（100），每次衝刺扣 `dashCost`（50）並開始 `dash.cooldown`（0.35 s）。冷卻中按下的衝刺留在緩衝裡，冷卻結束就發動；冷卻結束後能量不足或沒有空中次數，則發出 `dash:denied`。
+  - 落地補 `landRefill`（50），站地每秒回 `groundRegenRate`（200）。
+  - 切入熱氣柱（上升氣流 ≥ `thermalThreshold` 150）補一次 `thermalEntryRefill`（40），柱內每秒回 `thermalRegenRate`（45）。上升氣流要低於 `thermalRearmLift`（40）滿 `thermalRearmTime`（1 s）才重新啟用（滯後區間），在柱邊靠脈動刷不到能量。
+- `WindField.thermalLift()`：只取熱氣柱的上升氣流（不含陣風），供能量判斷用。
+- **事件**：新增 `dash:start`、`dash:impact`、`dash:denied`、`energy:refill`（land／thermal）、`player:land`（附落地前的下墜速度）。只有真正的落地才會回報，重生、在地面放開藤蔓都不算；衝刺落地只回報 `dash:impact`。
+- `src/rendering/JuicyEffects.ts`
+  - 衝刺起手：震動 `dashTrauma`（0.32），沿衝刺方向拉伸 `dashStretch`（0.45，以身體中心為支點）；衝刺期間每 `dashTrailInterval` 留一個殘影（幾乎每步一個）。
+  - 衝刺命中：頓幀 `dashImpactHitstop`（0.04 s，遵守頓幀冷卻），震動 `dashImpactTrauma`（0.4），以腳底為支點壓扁。
+  - 一般落地：下墜速度超過 `minLandSquashSpeed` 才壓扁，幅度隨速度增加，上限 `maxLandSquash`。
+  - 擠壓拉伸是完全隱式的阻尼彈簧（`squashStiffness`、`squashDamping`），任何值都穩定；形變夾在 [−0.5, 0.8]，保持面積；以模擬步推進，所以頓幀時一起停格。
+- `src/rendering/PlayerRenderer.ts`：擠壓拉伸套在面向鏡像之外（以世界方向變形），斜向拉伸在轉身時不會翻轉。
+- `src/rendering/EnergyBar.ts`：螢幕左上角的程序化發光能量條，掛在 `app.stage` 上，所以不受震動影響。
+  - 數值平滑過渡；發光是多層加色圓角矩形（不用 BlurFilter，避開 WebGPU／WebGL 的濾鏡問題）；每個 `dashCost` 一條刻度；冷卻中變暗。
+  - 補充時閃白，被拒絕時閃紅並左右晃，滿格時輕微呼吸。
+- `src/debug/DevPanel.ts`：新增 **Dash & energy · abilities.config** 資料夾，含 dash、energy、feel、energy bar 四個子資料夾，以及「Refill energy」按鈕；Stats 增加 wind energy、dash cooldown。
+- 設定檔：`abilities.config.json` 新增 `dash`、`energy`、`feel`、`energyBar`（依你的指示，所有新數值與能量條樣式都放這裡）；`render.config.json` 的 `juice.trailCount` 改為 10。
+- **Antigravity code review 後修正**（都先寫會失敗的測試或在瀏覽器重現）：
+  - 滑鼠按鍵改用 mousedown／mouseup。原本按住右鍵時再按左鍵只會觸發 pointermove，衝刺中勾不到錨點。
+  - 反方向的擠壓衝擊一定生效。原本近距離往下衝刺撞地時，頓幀會停在「拉長」而不是「壓扁」。
+  - 衝刺落地也只保留 `exitSpeedScale`，不能帶著 1100 px/s 起跳。
+  - 起手停頓那一步不再重複留下殘影。
+  - 重生與重新生成樹時呼叫 `juice.reset()`，清除頓幀、震動、形變與殘影。
+  - 掛在藤蔓上時擠壓以身體中心為支點，藤蔓端點不會偏離。
+  - DevPanel 極值：`thermalRearmLift` 設 0 也能重新啟用；`thermalThreshold` 設 0 時無風不算熱氣柱；執行中降低 `max` 時能量會夾回上限；能量條的 `smoothing`／`flashDecay` 設 0 時不會卡住。
+- **測試**：257 個（新增 53 個）。全部先紅後綠。有 4 個在實作前就「空測通過」的測試，實作後另做突變驗證，確認都會被抓到：拿掉勾錨點時的減速、拿掉邊界提早結束、拿掉面向更新、保留地面按下的衝刺。
+- **瀏覽器實測**（Playwright，WebGPU，60 fps，主控台 0 錯誤 0 警告 0 例外）
+  - Shift+D 衝刺：速度 1150 px/s、能量扣 50、殘影密集、拉伸 1.45 後回彈；結束時保留 575 px/s。
+  - 同一段滯空再按衝刺：`dash:denied`。
+  - 落地：`player:land` 下墜速度 745、補充 +46。
+  - 右鍵往下衝刺著地：`dash:impact`、頓幀 3 幀、壓扁到 0.68。
+  - 出生點的熱氣柱：補充 +40。
+  - 和弦按鍵：按住右鍵衝刺時按左鍵，勾住錨點進入擺盪，速度 575（套用了 exitSpeedScale）；放開按鍵後沒有任何按鍵卡住。
+  - **測試環境注意**：同一個瀏覽器工作階段反覆重載 WebGPU 頁面後，rAF 會被節流、模擬停住（里程碑 1 就記錄過）。自動驗收卡住時，先重開瀏覽器再判斷。
+
+### [待驗證]（請在你自己的瀏覽器確認手感）
+- **衝刺手感（已決定，2026-12-20 試玩確認）**：維持「停一拍 → 疾衝 → 殘影 → 回彈」，起手的一幀蓄力停頓保留
+- **能量條**：衝刺後能量條減少並短暫變暗（冷卻），落地或飛進熱氣柱時閃白；能量不夠或空中已經衝過時，按下會閃紅並晃一下。
+- **落地壓扁**：從高處掉下來時角色應該被壓扁一下再彈回；衝刺撞地時有一下停格加震動。
+- **平衡（已決定，2026-12-20 試玩確認）**：維持每段滯空 1 次衝刺（`dash.airDashes` = 1）、一次扣半條能量。之後做「二段衝刺」解鎖時把 `airDashes` 調成 2
+
+### [下一步]
+- **Milestone 4 第二部分**：風之種子收集與能力解鎖（`abilities.config.json` 的解鎖條件）、二段衝刺與「滑翔氣流視覺化」能力，或依你的規劃
+- 之後：`BiomeManager`（海拔色票插值）、手把支援、Web Audio 程序化音效（衝刺、落地、能量補充都已經有事件可接）
+
+---
+
 ## 里程碑 3：滑翔翼 + 風場 + 打擊手感（2026-12-20）
 
 ### [已完成]
@@ -36,7 +93,7 @@
 - **頓幀期間的圍巾（刻意保留）**：凍結的 0.06 秒內圍巾仍會飄動。改用模擬時間驅動會讓高更新率螢幕上的圍巾一格一格地跳，所以沒改；若你覺得停格不夠「停」，告訴我
 - **按住跳躍自動開翼（已決定，2026-12-20 試玩確認）**：從地面跳起並一直按住 Space，過了頂點 0.12 s 就自動展開滑翔翼，維持這個行為
 
-### [下一步]
+### [下一步]（已於里程碑 4 第一部分完成）
 - **單一職責任務：`DashingState` + 風之能量**（空中衝刺、能量條、冷卻），參數放 `abilities.config.json`，衝刺命中與起手接上 EventBus／JuicyEffects
 - 之後：讓風也輕微影響一般空中狀態與藤蔓、`BiomeManager`（海拔色票插值）、擠壓拉伸（JuicyEffects）、手把支援
 

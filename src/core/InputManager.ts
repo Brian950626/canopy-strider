@@ -12,7 +12,7 @@
  */
 import type { InputConfig } from '../config';
 
-export type Action = 'left' | 'right' | 'up' | 'down' | 'jump' | 'grapple';
+export type Action = 'left' | 'right' | 'up' | 'down' | 'jump' | 'grapple' | 'dash';
 
 /** What gameplay code may read. The player never sees raw DOM events. */
 export interface InputReader {
@@ -25,6 +25,8 @@ export interface InputReader {
   axisX(): -1 | 0 | 1;
   /** -1 up, 1 down, 0 for none or both (screen direction). */
   axisY(): -1 | 0 | 1;
+  /** True once the pointer has moved or clicked, so the cursor means something. */
+  pointerActive(): boolean;
 }
 
 export interface PointerPosition {
@@ -42,8 +44,10 @@ const KEY_BINDINGS: Readonly<Record<string, Action>> = {
   KeyS: 'down',
   ArrowDown: 'down',
   Space: 'jump',
+  ShiftLeft: 'dash',
+  ShiftRight: 'dash',
 };
-const MOUSE_BINDINGS: Readonly<Record<number, Action>> = { 0: 'grapple' };
+const MOUSE_BINDINGS: Readonly<Record<number, Action>> = { 0: 'grapple', 2: 'dash' };
 
 /** Absorbs float error when ageing buffered presses by fixed steps. */
 const AGE_EPSILON = 1e-9;
@@ -63,6 +67,7 @@ export class InputManager implements InputReader {
   /** Age in seconds of the latest unconsumed press per action. */
   private readonly buffer = new Map<Action, number>();
   private readonly pointerPos: PointerPosition = { x: 0, y: 0 };
+  private pointerSeen = false;
 
   constructor(private readonly settings: InputConfig) {}
 
@@ -97,6 +102,11 @@ export class InputManager implements InputReader {
   setPointer(x: number, y: number): void {
     this.pointerPos.x = x;
     this.pointerPos.y = y;
+    this.pointerSeen = true;
+  }
+
+  pointerActive(): boolean {
+    return this.pointerSeen;
   }
 
   /** Apply queued events for the fixed step about to run. */
@@ -171,20 +181,27 @@ export class InputManager implements InputReader {
       const action = KEY_BINDINGS[e.code];
       if (action) this.release(action, e.code);
     };
-    const toSurface = (e: PointerEvent) => {
+    const toSurface = (e: MouseEvent) => {
       const rect = surface.getBoundingClientRect();
       this.setPointer(e.clientX - rect.left, e.clientY - rect.top);
     };
     // No preventDefault here: it would also cancel the browser moving focus off a DevPanel
     // field, which then keeps swallowing every game key.
-    const onPointerDown = (e: PointerEvent) => {
+    // Buttons use mousedown/mouseup, which fire for every button. Pointer events do not: a
+    // second button pressed while another is held (e.g. grapple during a right-click dash) only
+    // produces a pointermove, so it would be missed.
+    const onMouseDown = (e: MouseEvent) => {
       toSurface(e);
       const action = MOUSE_BINDINGS[e.button];
       if (action) this.press(action, `Mouse${e.button}`);
     };
-    const onPointerUp = (e: PointerEvent) => {
+    const onMouseUp = (e: MouseEvent) => {
       const action = MOUSE_BINDINGS[e.button];
       if (action) this.release(action, `Mouse${e.button}`);
+    };
+    // A cancelled pointer (touch or pen taken over by the system) releases every mouse action.
+    const onPointerCancel = () => {
+      for (const [button, action] of Object.entries(MOUSE_BINDINGS)) this.release(action, `Mouse${button}`);
     };
     const onBlur = () => this.releaseAll();
     const onContextMenu = (e: Event) => e.preventDefault();
@@ -192,20 +209,20 @@ export class InputManager implements InputReader {
     win.addEventListener('keydown', onKeyDown);
     win.addEventListener('keyup', onKeyUp);
     win.addEventListener('pointermove', toSurface);
-    win.addEventListener('pointerup', onPointerUp);
-    win.addEventListener('pointercancel', onPointerUp);
+    win.addEventListener('mouseup', onMouseUp);
+    win.addEventListener('pointercancel', onPointerCancel);
     win.addEventListener('blur', onBlur);
-    surface.addEventListener('pointerdown', onPointerDown);
+    surface.addEventListener('mousedown', onMouseDown);
     surface.addEventListener('contextmenu', onContextMenu);
 
     return () => {
       win.removeEventListener('keydown', onKeyDown);
       win.removeEventListener('keyup', onKeyUp);
       win.removeEventListener('pointermove', toSurface);
-      win.removeEventListener('pointerup', onPointerUp);
-      win.removeEventListener('pointercancel', onPointerUp);
+      win.removeEventListener('mouseup', onMouseUp);
+      win.removeEventListener('pointercancel', onPointerCancel);
       win.removeEventListener('blur', onBlur);
-      surface.removeEventListener('pointerdown', onPointerDown);
+      surface.removeEventListener('mousedown', onMouseDown);
       surface.removeEventListener('contextmenu', onContextMenu);
     };
   }

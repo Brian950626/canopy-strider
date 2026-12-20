@@ -18,10 +18,12 @@ import { VerletRope } from '../../physics/VerletRope';
 import { CALM_WIND, type WindSampler } from '../../physics/WindField';
 import { pickAnchor, type AnchorPoint } from './Grapple';
 import type { PlayerBody, PlayerContext, PlayerSettings } from './PlayerContext';
-import { feetY, setFeetY } from './PlayerMotion';
+import { emit, feetY, setFeetY } from './PlayerMotion';
 import { PlayerStateMachine, type PlayerStateId } from './PlayerStateMachine';
 import { AirborneState } from './states/AirborneState';
+import { DashingState } from './states/DashingState';
 import { GlidingState } from './states/GlidingState';
+import { WindEnergy } from './WindEnergy';
 import { GroundedState } from './states/GroundedState';
 import { SwingingState } from './states/SwingingState';
 
@@ -36,6 +38,7 @@ const IDLE_INPUT: InputReader = {
   consumeBuffered: () => false,
   axisX: () => 0,
   axisY: () => 0,
+  pointerActive: () => false,
 };
 
 export interface PlayerOptions {
@@ -79,9 +82,15 @@ export class PlayerEntity {
       wind: options.wind ?? CALM_WIND,
       time: 0,
       glideCharge: 0,
+      events: options.events ?? null,
+      energy: new WindEnergy(settings.energy),
+      dashDir: { x: 1, y: 0 },
+      dashTimer: 0,
+      airDashesLeft: settings.dash.airDashes,
+      landing: null,
     };
     this.fsm = new PlayerStateMachine(
-      [GroundedState, AirborneState, SwingingState, GlidingState],
+      [GroundedState, AirborneState, SwingingState, GlidingState, DashingState],
       this.ctx,
       'airborne',
     );
@@ -97,6 +106,11 @@ export class PlayerEntity {
   }
 
   /** Simulation seconds; wind is sampled at this time. */
+  /** Wind energy, spent by the air dash. */
+  get energy(): WindEnergy {
+    return this.ctx.energy;
+  }
+
   get time(): number {
     return this.ctx.time;
   }
@@ -135,6 +149,10 @@ export class PlayerEntity {
     ctx.dropThroughId = null;
     ctx.dropThroughTimer = 0;
     ctx.glideCharge = 0;
+    ctx.energy.reset();
+    ctx.airDashesLeft = ctx.settings.dash.airDashes;
+    ctx.dashTimer = 0;
+    ctx.landing = null;
     body.vel.x = body.vel.y = 0;
     body.pos.x = world.clampX(x);
     setFeetY(this.ctx, feetYAt);
@@ -173,12 +191,35 @@ export class PlayerEntity {
 
     this.fsm.update(dt);
     ctx.time += dt;
+    this.updateEnergy(dt);
 
     if (ctx.anchor) {
       ctx.aimTarget = null; // nothing to aim at while hooked
       ctx.rope.setLength(ctx.ropeLength);
       ctx.rope.step(dt, ctx.anchor, body.pos, settings.player.gravity * settings.rope.gravityScale);
     }
+  }
+
+  /**
+   * Wind energy for this step: cooldown, ground regeneration, thermal bonus and regeneration,
+   * and the landing refill. Landings are reported here, from what landFrom recorded, so only
+   * real touch-downs count (not respawns, nor letting go of the vine while on the swamp).
+   */
+  private updateEnergy(dt: number): void {
+    const ctx = this.ctx;
+    const { body, energy } = ctx;
+    // The landing refill first, so it is reported in full rather than after this step's regen.
+    const landing = ctx.landing;
+    if (landing) {
+      ctx.landing = null;
+      if (landing.fromDash) emit(ctx, 'dash:impact', { speed: ctx.settings.dash.speed });
+      else emit(ctx, 'player:land', { speed: landing.speed });
+      const added = energy.refill(ctx.settings.energy.landRefill);
+      if (added > 0) emit(ctx, 'energy:refill', { amount: added, source: 'land' });
+    }
+    const lift = ctx.wind.thermalLift(body.pos.x, body.pos.y, ctx.time);
+    const bonus = energy.tick(dt, { grounded: this.state === 'grounded', thermalLift: lift });
+    if (bonus > 0) emit(ctx, 'energy:refill', { amount: bonus, source: 'thermal' });
   }
 
   private publish(from: PlayerStateId, to: PlayerStateId): void {

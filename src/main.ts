@@ -15,6 +15,7 @@ import { PlayerEntity } from './entities/player/PlayerEntity';
 import { CollisionSystem } from './physics/CollisionSystem';
 import { WindField, type WindLayout } from './physics/WindField';
 import { Camera } from './rendering/Camera';
+import { EnergyBar } from './rendering/EnergyBar';
 import { JuicyEffects } from './rendering/JuicyEffects';
 import { PlayerRenderer } from './rendering/PlayerRenderer';
 import { TreeRenderer } from './rendering/TreeRenderer';
@@ -64,19 +65,24 @@ async function bootstrap(): Promise<void> {
 
   // Gameplay publishes moments on the bus; game-feel effects listen.
   const events = new EventBus<GameEvents>();
-  const juice = new JuicyEffects(config.render.juice, config.world.seed ^ SHAKE_SEED_SALT);
+  const juice = new JuicyEffects(config.render.juice, config.abilities.feel, config.world.seed ^ SHAKE_SEED_SALT);
   juice.connect(events);
   // Nested config objects are shared, so DevPanel edits reach the player live.
-  const player = new PlayerEntity({ ...config.physics, glide: config.abilities.glide }, collision, tree.anchors, {
+  const { glide, dash, energy } = config.abilities;
+  const player = new PlayerEntity({ ...config.physics, glide, dash, energy }, collision, tree.anchors, {
     wind,
     events,
   });
+  // HUD in screen space, on the stage rather than the world, so shake never moves it.
+  const energyBar = new EnergyBar(config.abilities.energyBar, energy);
+  energyBar.connect(events);
+  app.stage.addChild(energyBar.view);
 
   const altitudeOf = (y: number) => tree.groundY - y;
   const spawnPlayer = () => {
     const p = config.physics.player;
     player.spawn(p.spawnX, tree.groundY - p.spawnAltitude);
-    juice.clearTrail();
+    juice.reset();
     camera.setPosition(player.body.pos.x, altitudeOf(player.body.pos.y) + config.world.camera.lookAhead);
   };
   spawnPlayer();
@@ -105,6 +111,8 @@ async function bootstrap(): Promise<void> {
     ropeLength: 0,
     windX: 0,
     windY: 0,
+    energy: 0,
+    dashCooldown: 0,
   };
 
   const redraw = () => {
@@ -122,7 +130,7 @@ async function bootstrap(): Promise<void> {
     redraw();
     wind.rebuild(windSeed(), windLayout());
     player.setWorld(collision, tree.anchors);
-    juice.clearTrail();
+    juice.reset();
   };
   const applyResolution = () => {
     const resolution = Math.min(window.devicePixelRatio || 1, config.render.display.resolutionCap);
@@ -151,8 +159,10 @@ async function bootstrap(): Promise<void> {
       updateAim();
       player.update(dt, input, aim);
       const { body } = player;
-      // prevPos, so a ghost is never drawn ahead of the interpolated player.
-      juice.recordTrail(body.prevPos.x, body.prevPos.y, Math.hypot(body.vel.x, body.vel.y), body.facing, dt);
+      juice.stepSquash(dt);
+      // prevPos, so a ghost is never drawn ahead of the interpolated player; dense while dashing.
+      const speed = Math.hypot(body.vel.x, body.vel.y);
+      juice.recordTrail(body.prevPos.x, body.prevPos.y, speed, body.facing, dt, player.state === 'dashing');
       if (debug.cameraFollow) camera.setTarget(body.pos.x, altitudeOf(body.pos.y));
       else camera.clearTarget();
       camera.update(dt);
@@ -169,7 +179,7 @@ async function bootstrap(): Promise<void> {
         app.screen.width / 2 - camX * zoom + shake.x,
         app.screen.height / 2 - (tree.groundY - camAltitude) * zoom + shake.y,
       );
-      playerRenderer.render(player, a, performance.now() / 1000, juice.ghosts);
+      playerRenderer.render(player, a, performance.now() / 1000, juice.ghosts, juice.squash);
       const halfW = app.screen.width / 2 / zoom;
       const halfH = app.screen.height / 2 / zoom;
       const centreY = tree.groundY - camAltitude;
@@ -199,6 +209,7 @@ async function bootstrap(): Promise<void> {
     onWindChanged: () => wind.rebuild(windSeed(), windLayout()),
     onShowWindChanged: (visible) => (windRenderer.visible = visible),
     onTestJuice: () => juice.onGrappleHit(),
+    onRefillEnergy: () => player.energy.reset(),
   });
 
   app.ticker.add((ticker) => {
@@ -209,8 +220,10 @@ async function bootstrap(): Promise<void> {
     // elapsedMS is raw (not capped by the ticker's minFPS); GameLoop does its own clamping.
     const frameMs = ticker.elapsedMS;
     const report = loop.tick(frameMs / 1000);
-    // Shake decays in real time (also during hitstop), clamped like the loop's frames.
-    juice.updateFrame(Math.min(frameMs / 1000, config.physics.loop.maxFrameTime));
+    // Shake and the HUD run in real time (also during hitstop), clamped like the loop's frames.
+    const frameSeconds = Math.min(frameMs / 1000, config.physics.loop.maxFrameTime);
+    juice.updateFrame(frameSeconds);
+    energyBar.render(player.energy, dash.cooldown, frameSeconds);
 
     if (frameMs > 0) stats.fps = stats.fps === 0 ? 1000 / frameMs : lerp(stats.fps, 1000 / frameMs, FPS_SMOOTHING);
     stats.stepsPerFrame = report.steps;
@@ -225,6 +238,8 @@ async function bootstrap(): Promise<void> {
     const w = wind.sample(player.body.pos.x, player.body.pos.y, player.time);
     stats.windX = w.x;
     stats.windY = w.y;
+    stats.energy = player.energy.value;
+    stats.dashCooldown = player.energy.cooldown;
   });
 
   // Dev-only handle for automated browser checks (Playwright, Antigravity); not in production builds.

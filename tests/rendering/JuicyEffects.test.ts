@@ -1,15 +1,21 @@
 import { describe, expect, it } from 'vitest';
-import { createConfig } from '../../src/config';
+import { createConfig, type FeelConfig } from '../../src/config';
 import { EventBus } from '../../src/core/EventBus';
 import type { GameEvents } from '../../src/core/GameEvents';
 import { JuicyEffects } from '../../src/rendering/JuicyEffects';
 
 const DT = 1 / 60;
 
-function makeJuice(tweak: (s: ReturnType<typeof createConfig>['render']['juice']) => void = () => {}) {
-  const settings = createConfig().render.juice;
+function makeJuice(
+  tweak: (s: ReturnType<typeof createConfig>['render']['juice']) => void = () => {},
+  tweakFeel: (f: FeelConfig) => void = () => {},
+) {
+  const config = createConfig();
+  const settings = config.render.juice;
+  const feel = config.abilities.feel;
   tweak(settings);
-  return { juice: new JuicyEffects(settings, 1), settings };
+  tweakFeel(feel);
+  return { juice: new JuicyEffects(settings, feel, 1), settings, feel };
 }
 
 function frozenSteps(juice: JuicyEffects): number {
@@ -139,6 +145,151 @@ describe('JuicyEffects afterimage trail', () => {
     const { juice } = makeJuice((s) => (s.trailInterval = DT));
     juice.recordTrail(0, 0, 2000, 1, DT);
     juice.clearTrail();
+    expect(juice.ghosts).toHaveLength(0);
+  });
+});
+
+describe('JuicyEffects squash and stretch', () => {
+  it('is neutral at rest', () => {
+    const { juice } = makeJuice();
+    expect(juice.squash.along).toBe(1);
+    expect(juice.squash.across).toBe(1);
+  });
+
+  it('stretches along the impulse axis and keeps the area', () => {
+    const { juice } = makeJuice();
+    juice.squashImpulse(0.4, Math.PI / 4);
+    const s = juice.squash;
+    expect(s.along).toBeCloseTo(1.4, 12);
+    expect(s.along * s.across).toBeCloseTo(1, 12);
+    expect(s.angle).toBeCloseTo(Math.PI / 4, 12);
+  });
+
+  it('springs back to rest within a second', () => {
+    const { juice } = makeJuice();
+    juice.squashImpulse(-0.3, Math.PI / 2);
+    for (let i = 0; i < 60; i++) juice.stepSquash(DT);
+    expect(Math.abs(juice.squash.along - 1)).toBeLessThan(0.01);
+  });
+
+  it('lets a weaker impulse not cut a stronger one short', () => {
+    const { juice } = makeJuice();
+    juice.squashImpulse(0.4, 0);
+    juice.squashImpulse(0.1, 1);
+    expect(juice.squash.along).toBeCloseTo(1.4, 12);
+    expect(juice.squash.angle).toBe(0);
+  });
+
+  it('stays bounded and positive at the slider extremes', () => {
+    const { juice } = makeJuice(undefined, (f) => {
+      f.squashStiffness = 3000;
+      f.squashDamping = 0;
+    });
+    juice.squashImpulse(5, 0);
+    for (let i = 0; i < 600; i++) {
+      juice.stepSquash(DT);
+      expect(juice.squash.along).toBeGreaterThan(0);
+      expect(juice.squash.along).toBeLessThan(4);
+      expect(Number.isFinite(juice.squash.across)).toBe(true);
+    }
+  });
+});
+
+describe('JuicyEffects dash and landing reactions', () => {
+  function connected(tweakFeel: (f: FeelConfig) => void = () => {}) {
+    const made = makeJuice((s) => (s.traumaDecay = 0), tweakFeel);
+    const bus = new EventBus<GameEvents>();
+    made.juice.connect(bus);
+    return { ...made, bus };
+  }
+
+  it('shakes a little and stretches along the dash on dash:start', () => {
+    const { juice, feel, bus } = connected();
+    bus.emit('dash:start', { x: 0, y: 0, dirX: 0, dirY: -1 });
+    expect(juice.trauma).toBeCloseTo(feel.dashTrauma, 12);
+    expect(juice.squash.along).toBeCloseTo(1 + feel.dashStretch, 12);
+    expect(juice.squash.angle).toBeCloseTo(-Math.PI / 2, 12);
+    expect(juice.frozen).toBe(false);
+  });
+
+  it('freezes briefly, shakes and squashes on dash:impact', () => {
+    const { juice, feel, bus } = connected();
+    bus.emit('dash:impact', { speed: 1150 });
+    expect(juice.frozen).toBe(true);
+    expect(juice.trauma).toBeCloseTo(feel.dashImpactTrauma, 12);
+    expect(juice.squash.along).toBeLessThan(1);
+  });
+
+  it('squashes on a hard landing in proportion to the speed, and not on a soft one', () => {
+    const { juice, feel, bus } = connected();
+    bus.emit('player:land', { speed: feel.minLandSquashSpeed - 1 });
+    expect(juice.squash.along).toBe(1);
+    bus.emit('player:land', { speed: feel.minLandSquashSpeed + 400 });
+    const expected = Math.min(feel.maxLandSquash, feel.landSquashPerSpeed * 400);
+    expect(juice.squash.along).toBeCloseTo(1 - expected, 12);
+    expect(juice.squash.angle).toBeCloseTo(Math.PI / 2, 12);
+  });
+
+  it('leaves a ghost every dashTrailInterval while dashing', () => {
+    const { juice } = makeJuice(
+      (s) => {
+        s.trailInterval = 10 * DT;
+        s.trailLifetime = 10;
+        s.trailCount = 20;
+      },
+      (f) => (f.dashTrailInterval = DT),
+    );
+    for (let i = 0; i < 5; i++) juice.recordTrail(i, 0, 2000, 1, DT, true);
+    expect(juice.ghosts).toHaveLength(5);
+  });
+});
+
+describe('JuicyEffects squash pivot', () => {
+  it('stretches a dash about the body centre and squashes a landing at the feet', () => {
+    const { juice } = makeJuice();
+    juice.onDashStart(1, 0);
+    expect(juice.squash.pivot).toBe('centre');
+    juice.squashImpulse(0, 0); // keeps the stronger one
+    for (let i = 0; i < 120; i++) juice.stepSquash(DT);
+    juice.onLand(5000);
+    expect(juice.squash.pivot).toBe('feet');
+  });
+
+  it('keeps the shape within [-0.5, 0.8] of rest', () => {
+    const stretched = makeJuice().juice;
+    stretched.squashImpulse(5, 0);
+    expect(stretched.squash.along).toBeCloseTo(1.8, 12);
+    const squashed = makeJuice().juice;
+    squashed.squashImpulse(-5, 0);
+    expect(squashed.squash.along).toBeCloseTo(0.5, 12);
+  });
+});
+
+describe('JuicyEffects, review fixes', () => {
+  it('lets a dash impact squash override the dash stretch still in flight', () => {
+    const { juice } = makeJuice();
+    juice.onDashStart(0, 1);
+    juice.stepSquash(DT);
+    juice.onDashImpact();
+    expect(juice.squash.along).toBeLessThan(1);
+    expect(juice.squash.pivot).toBe('feet');
+  });
+
+  it('does not leave two ghosts on the same spot (the dash wind-up step)', () => {
+    const { juice } = makeJuice(undefined, (f) => (f.dashTrailInterval = DT));
+    juice.recordTrail(10, 20, 2000, 1, DT, true);
+    juice.recordTrail(10, 20, 2000, 1, DT, true);
+    expect(juice.ghosts).toHaveLength(1);
+  });
+
+  it('resets freeze, shake, squash and trail', () => {
+    const { juice } = makeJuice((s) => (s.trailInterval = DT));
+    juice.onDashImpact();
+    juice.recordTrail(0, 0, 2000, 1, DT);
+    juice.reset();
+    expect(juice.frozen).toBe(false);
+    expect(juice.trauma).toBe(0);
+    expect(juice.squash.along).toBe(1);
     expect(juice.ghosts).toHaveLength(0);
   });
 });

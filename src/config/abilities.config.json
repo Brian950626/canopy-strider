@@ -10,5 +10,61 @@
     "deployDelay": 0.12,
     "gravityScale": 1,
     "substeps": 4
+  },
+  "dash": {
+    "speed": 1150,
+    "duration": 0.16,
+    "cooldown": 0.35,
+    "exitSpeedScale": 0.5,
+    "gravityScale": 0,
+    "airDashes": 1
+  },
+  "energy": {
+    "max": 100,
+    "dashCost": 50,
+    "landRefill": 50,
+    "groundRegenRate": 200,
+    "thermalThreshold": 150,
+    "thermalRearmLift": 40,
+    "thermalEntryRefill": 40,
+    "thermalRegenRate": 45,
+    "thermalRearmTime": 1
+  },
+  "feel": {
+    "dashTrauma": 0.32,
+    "dashStretch": 0.45,
+    "dashTrailInterval": 0.016,
+    "dashImpactHitstop": 0.04,
+    "dashImpactTrauma": 0.4,
+    "minLandSquashSpeed": 350,
+    "landSquashPerSpeed": 0.0003,
+    "maxLandSquash": 0.35,
+    "squashStiffness": 420,
+    "squashDamping": 18
+  },
+  "energyBar": {
+    "x": 24,
+    "y": 24,
+    "width": 220,
+    "height": 14,
+    "cornerRadius": 7,
+    "trackColor": "#0d1a17",
+    "trackAlpha": 0.75,
+    "fillColor": "#7fe8c8",
+    "fillShade": "#2f9f86",
+    "glowColor": "#9dffe0",
+    "glowAlpha": 0.55,
+    "tickColor": "#0d1a17",
+    "tickWidth": 2,
+    "cooldownAlpha": 0.45,
+    "flashColor": "#ffffff",
+    "deniedColor": "#ff6b5a",
+    "flashDecay": 4,
+    "deniedShake": 6,
+    "smoothing": 12,
+    "pulseSpeed": 3,
+    "pulseAmount": 0.25,
+    "glowLayers": 3,
+    "glowSpread": 4
   }
 }

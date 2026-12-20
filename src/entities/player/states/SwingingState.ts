@@ -39,6 +39,8 @@ export const SwingingState: PlayerState<PlayerContext> = {
     ctx.rope.reset(anchor, body.pos, ctx.ropeLength);
     // A jump pressed before hooking must not fire later, when letting go on the swamp.
     ctx.input.consumeBuffered('jump');
+    // Hooking a vine refreshes the air dash; wind energy still limits how often it can be used.
+    ctx.airDashesLeft = ctx.settings.dash.airDashes;
     ctx.coyoteTimer = 0;
     ctx.canCutJump = false;
     ctx.dropThroughId = null;

@@ -78,7 +78,7 @@
     "shakeMaxOffset": 14,
     "shakeFrequency": 22,
     "trailInterval": 0.035,
-    "trailCount": 6,
+    "trailCount": 10,
     "trailLifetime": 0.22,
     "trailMinSpeed": 650,
     "trailAlpha": 0.35

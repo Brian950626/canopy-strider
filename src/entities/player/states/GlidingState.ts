@@ -19,7 +19,7 @@ import type { GlideConfig } from '../../../config';
 import { DEG_TO_RAD, clamp, type Vec2 } from '../../../core/MathUtils';
 import type { PlayerContext } from '../PlayerContext';
 import type { PlayerState } from '../PlayerStateMachine';
-import { feetOf, landFrom, moveX, tryHook } from '../PlayerMotion';
+import { feetOf, landFrom, moveX, tryDash, tryHook } from '../PlayerMotion';
 
 // Safety bounds against degenerate DevPanel values, not tuning parameters.
 const MAX_SUBSTEPS = 16;
@@ -80,6 +80,7 @@ export const GlidingState: PlayerState<PlayerContext> = {
   update(ctx, dt) {
     const { body, input } = ctx;
     if (tryHook(ctx)) return 'swinging';
+    if (tryDash(ctx)) return 'dashing';
     // Letting go of jump folds the glider after this step, so the player never stalls a frame.
     const folding = !input.isDown('jump');
 

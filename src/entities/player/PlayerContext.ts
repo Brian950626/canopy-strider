@@ -4,15 +4,22 @@
  * PlayerEntity owns one context and hands it to the state machine; the states are
  * stateless objects, so all mutable player data lives here and is easy to inspect.
  */
-import type { GlideConfig, PhysicsConfig } from '../../config';
+import type { DashConfig, EnergyConfig, GlideConfig, PhysicsConfig } from '../../config';
+import type { EventBus } from '../../core/EventBus';
+import type { GameEvents } from '../../core/GameEvents';
 import type { InputReader } from '../../core/InputManager';
 import type { Vec2 } from '../../core/MathUtils';
 import type { CollisionSystem } from '../../physics/CollisionSystem';
 import type { VerletRope } from '../../physics/VerletRope';
 import type { WindSampler } from '../../physics/WindField';
 import type { AnchorPoint } from './Grapple';
+import type { WindEnergy } from './WindEnergy';
 
-export type PlayerSettings = Pick<PhysicsConfig, 'player' | 'swing' | 'grapple' | 'rope'> & { glide: GlideConfig };
+export type PlayerSettings = Pick<PhysicsConfig, 'player' | 'swing' | 'grapple' | 'rope'> & {
+  glide: GlideConfig;
+  dash: DashConfig;
+  energy: EnergyConfig;
+};
 
 export interface PlayerBody {
   /** Centre of the body (also where the vine attaches). */
@@ -56,4 +63,16 @@ export interface PlayerContext {
   time: number;
   /** Seconds jump has been held while falling; the glider opens at glide.deployDelay. */
   glideCharge: number;
+
+  /** Optional event bus for gameplay moments (dash, landing, refills). */
+  events: EventBus<GameEvents> | null;
+  readonly energy: WindEnergy;
+  /** Unit direction of the current dash. */
+  readonly dashDir: Vec2;
+  /** Seconds left in the current dash. */
+  dashTimer: number;
+  /** Air dashes left before touching ground or hooking a vine. */
+  airDashesLeft: number;
+  /** Set by landFrom for PlayerEntity to report: the downward speed just before landing. */
+  landing: { speed: number; fromDash: boolean } | null;
 }

@@ -7,7 +7,7 @@
  */
 import type { PlayerContext } from '../PlayerContext';
 import type { PlayerState } from '../PlayerStateMachine';
-import { airControl, feetOf, landFrom, moveX, tryHook } from '../PlayerMotion';
+import { airControl, feetOf, landFrom, moveX, tryDash, tryHook } from '../PlayerMotion';
 
 /** Absorbs float error when counting fixed steps of deploy charge. */
 const DEPLOY_EPSILON = 1e-9;
@@ -33,6 +33,7 @@ export const AirborneState: PlayerState<PlayerContext> = {
     if (axis !== 0) body.facing = axis;
 
     if (tryHook(ctx)) return 'swinging';
+    if (tryDash(ctx)) return 'dashing';
 
     // Only spend the buffered jump when it can be used; otherwise keep it for landing.
     if (coyote && input.consumeBuffered('jump')) {

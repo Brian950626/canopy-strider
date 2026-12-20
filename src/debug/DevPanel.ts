@@ -34,6 +34,8 @@ export interface LoopStats {
   ropeLength: number;
   windX: number;
   windY: number;
+  energy: number;
+  dashCooldown: number;
 }
 
 export interface DevPanelHooks {
@@ -55,6 +57,8 @@ export interface DevPanelHooks {
   onShowWindChanged(visible: boolean): void;
   /** Fire a grapple hit's hitstop and shake, to tune them without hooking. */
   onTestJuice(): void;
+  /** Fill the wind energy and clear the dash cooldown. */
+  onRefillEnergy(): void;
 }
 
 type Range = readonly [min: number, max: number, step?: number];
@@ -201,6 +205,59 @@ const JUICE_RANGES: Record<string, Range> = {
   trailAlpha: [0, 1, 0.01],
 };
 
+const DASH_RANGES: Record<string, Range> = {
+  speed: [200, 3000, 10],
+  duration: [0.02, 0.6, 0.01],
+  cooldown: [0, 2, 0.01],
+  exitSpeedScale: [0, 1, 0.01],
+  gravityScale: [0, 1, 0.01],
+  airDashes: [0, 5, 1],
+};
+
+const ENERGY_RANGES: Record<string, Range> = {
+  max: [10, 500, 5],
+  dashCost: [0, 200, 1],
+  landRefill: [0, 500, 5],
+  groundRegenRate: [0, 1000, 5],
+  thermalThreshold: [0, 1000, 5],
+  thermalRearmLift: [0, 1000, 5],
+  thermalEntryRefill: [0, 200, 1],
+  thermalRegenRate: [0, 500, 1],
+  thermalRearmTime: [0, 5, 0.05],
+};
+
+const DASH_FEEL_RANGES: Record<string, Range> = {
+  dashTrauma: [0, 1, 0.01],
+  dashStretch: [0, 0.8, 0.01],
+  dashTrailInterval: [0.005, 0.1, 0.001],
+  dashImpactHitstop: [0, 0.2, 0.005],
+  dashImpactTrauma: [0, 1, 0.01],
+  minLandSquashSpeed: [0, 2000, 10],
+  landSquashPerSpeed: [0, 0.002, 0.00001],
+  maxLandSquash: [0, 0.5, 0.01],
+  squashStiffness: [0, 3000, 10],
+  squashDamping: [0, 120, 1],
+};
+
+const ENERGY_BAR_RANGES: Record<string, Range> = {
+  x: [0, 1200, 1],
+  y: [0, 1200, 1],
+  width: [40, 800, 1],
+  height: [4, 60, 1],
+  cornerRadius: [0, 30, 0.5],
+  trackAlpha: [0, 1, 0.01],
+  glowLayers: [0, 8, 1],
+  glowSpread: [0, 20, 0.5],
+  glowAlpha: [0, 1, 0.01],
+  tickWidth: [0, 8, 0.5],
+  cooldownAlpha: [0, 1, 0.01],
+  flashDecay: [0, 20, 0.1],
+  deniedShake: [0, 30, 0.5],
+  smoothing: [0, 40, 0.5],
+  pulseSpeed: [0, 20, 0.1],
+  pulseAmount: [0, 1, 0.01],
+};
+
 /** render.config sections with their own DevPanel folder instead of Render style. */
 const OWN_FOLDER_SECTIONS = new Set(['juice']);
 
@@ -302,6 +359,7 @@ export class DevPanel {
     this.buildGlide();
     this.buildWind();
     this.buildJuice();
+    this.buildDash();
     this.buildTree();
     this.buildPalette();
     this.buildRenderStyle();
@@ -360,6 +418,8 @@ export class DevPanel {
     f.addBinding(this.stats, 'ropeLength', { ...ro, label: 'vine length', format: (v: number) => v.toFixed(0) });
     f.addBinding(this.stats, 'windX', { ...ro, label: 'wind x', format: (v: number) => v.toFixed(0) });
     f.addBinding(this.stats, 'windY', { ...ro, label: 'wind y (-up)', format: (v: number) => v.toFixed(0) });
+    f.addBinding(this.stats, 'energy', { ...ro, label: 'wind energy', format: (v: number) => v.toFixed(1) });
+    f.addBinding(this.stats, 'dashCooldown', { ...ro, label: 'dash cooldown', format: (v: number) => v.toFixed(2) });
   }
 
   /** The values asked for most while tuning the swing, at the top of the panel. */
@@ -469,6 +529,16 @@ export class DevPanel {
     const f = this.pane.addFolder({ title: 'Juice · render.config', expanded: false });
     f.addButton({ title: 'Test hitstop + shake' }).on('click', () => this.hooks.onTestJuice());
     bindValues(f, this.config.render.juice, JUICE_RANGES, noop);
+  }
+
+  private buildDash(): void {
+    const a = this.config.abilities;
+    const f = this.pane.addFolder({ title: 'Dash & energy · abilities.config', expanded: false });
+    f.addButton({ title: 'Refill energy' }).on('click', () => this.hooks.onRefillEnergy());
+    bindValues(f.addFolder({ title: 'dash', expanded: false }), a.dash, DASH_RANGES, noop);
+    bindValues(f.addFolder({ title: 'energy', expanded: false }), a.energy, ENERGY_RANGES, noop);
+    bindValues(f.addFolder({ title: 'feel (shake, squash)', expanded: false }), a.feel, DASH_FEEL_RANGES, noop);
+    bindValues(f.addFolder({ title: 'energy bar', expanded: false }), a.energyBar, ENERGY_BAR_RANGES, noop);
   }
 
   private buildRenderStyle(): void {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createConfig, type GlideConfig, type PhysicsConfig } from '../../../src/config';
+import { createConfig, type DashConfig, type EnergyConfig, type GlideConfig, type PhysicsConfig } from '../../../src/config';
 import { EventBus } from '../../../src/core/EventBus';
 import type { GameEvents } from '../../../src/core/GameEvents';
 import { InputManager } from '../../../src/core/InputManager';
@@ -16,7 +16,7 @@ const LEDGE = { id: 0, points: [{ x: 100, y: -300 }, { x: 400, y: -300 }], width
 /** Low flat branch, top edge at y = -60 from x = -500 to -100 (well under any tuned jump apex). */
 const LOW = { id: 1, points: [{ x: -500, y: -55 }, { x: -100, y: -55 }], widths: [10, 10] };
 
-type Settings = PhysicsConfig & { glide: GlideConfig };
+type Settings = PhysicsConfig & { glide: GlideConfig; dash: DashConfig; energy: EnergyConfig };
 
 interface RigOptions {
   anchors?: AnchorPoint[];
@@ -28,7 +28,12 @@ interface RigOptions {
 
 function rig(options: RigOptions = {}) {
   const config = createConfig();
-  const physics: Settings = { ...config.physics, glide: config.abilities.glide };
+  const physics: Settings = {
+    ...config.physics,
+    glide: config.abilities.glide,
+    dash: config.abilities.dash,
+    energy: config.abilities.energy,
+  };
   options.tweak?.(physics);
   const input = new InputManager(physics.input);
   const world = new CollisionSystem({ groundY: 0, branches: options.branches ?? [LEDGE, LOW] }, { halfWidth: 2000 });
@@ -508,6 +513,7 @@ const UPDRAFT: WindSampler = {
     out.y = -600;
     return out;
   },
+  thermalLift: () => 600,
 };
 
 describe('PlayerEntity gliding', () => {
@@ -717,6 +723,7 @@ describe('PlayerEntity gliding, review fixes', () => {
         out.y = 0;
         return out;
       },
+      thermalLift: () => 0,
     };
     const r = rig({ wind: SIDE_WIND });
     startGlide(r, -1900);
@@ -770,5 +777,352 @@ describe('PlayerEntity gliding, review fixes', () => {
     expect(r.player.state).toBe('grounded');
     r.step(); // still inside bufferTime of the old press
     expect(r.player.body.vel.y).toBeGreaterThanOrEqual(0);
+  });
+});
+
+/** Steps a dash lasts once started. */
+function dashSteps(r: ReturnType<typeof rig>): number {
+  return Math.ceil(r.physics.dash.duration / DT - 1e-9);
+}
+
+function withEvents(options: RigOptions = {}) {
+  const events = new EventBus<GameEvents>();
+  const log: { type: keyof GameEvents; payload: unknown }[] = [];
+  for (const type of ['dash:start', 'dash:impact', 'dash:denied', 'energy:refill', 'player:land'] as const) {
+    events.on(type, (payload) => log.push({ type, payload }));
+  }
+  const r = rig({ ...options, events });
+  const seen = (type: keyof GameEvents) => log.filter((e) => e.type === type).map((e) => e.payload);
+  return { r, seen };
+}
+
+describe('PlayerEntity dashing', () => {
+  it('dashes the held way at dash.speed with no gravity, then keeps exitSpeedScale of it', () => {
+    const r = rig();
+    r.player.spawn(-1500, -3000);
+    r.input.press('right');
+    r.input.press('dash');
+    r.step();
+    expect(r.player.state).toBe('dashing');
+    expect(r.player.body.vel).toEqual({ x: r.physics.dash.speed, y: 0 });
+    r.step(dashSteps(r) - 1);
+    expect(r.player.state).toBe('dashing');
+    expect(r.player.body.vel.y).toBe(0);
+    r.step();
+    expect(r.player.state).toBe('airborne');
+    expect(r.player.body.vel.x).toBeCloseTo(r.physics.dash.speed * r.physics.dash.exitSpeedScale, 6);
+  });
+
+  it('normalizes a diagonal dash', () => {
+    const r = rig();
+    r.player.spawn(-1500, -3000);
+    r.input.press('right');
+    r.input.press('up');
+    r.input.press('dash');
+    r.step();
+    const s = r.physics.dash.speed * Math.SQRT1_2;
+    expect(r.player.body.vel.x).toBeCloseTo(s, 9);
+    expect(r.player.body.vel.y).toBeCloseTo(-s, 9);
+  });
+
+  it('dashes toward the cursor when no direction is held', () => {
+    const r = rig();
+    r.player.spawn(0, -3000);
+    const { x, y } = r.player.body.pos;
+    r.input.setPointer(1, 1); // the pointer has moved, so the cursor counts
+    r.setAim(x + 300, y - 400);
+    r.input.press('dash');
+    r.step();
+    expect(r.player.body.vel.x).toBeCloseTo(r.physics.dash.speed * 0.6, 9);
+    expect(r.player.body.vel.y).toBeCloseTo(-r.physics.dash.speed * 0.8, 9);
+  });
+
+  it('does not dash on the ground or while swinging', () => {
+    const r = rig({ anchors: [PIVOT] });
+    r.player.spawn(0, 0);
+    r.input.press('dash');
+    r.step();
+    expect(r.player.state).toBe('grounded');
+    r.input.release('dash');
+    startSwing(r);
+    r.input.press('dash');
+    r.step();
+    expect(r.player.state).toBe('swinging');
+    expect(r.player.energy.value).toBe(r.physics.energy.max);
+  });
+
+  it('spends dashCost and holds a press made during the cooldown until it ends', () => {
+    const r = rig({ tweak: (p) => (p.dash.airDashes = 2) });
+    r.player.spawn(-1500, -6000);
+    r.input.press('dash');
+    r.step();
+    r.input.release('dash');
+    expect(r.player.energy.value).toBe(r.physics.energy.max - r.physics.energy.dashCost);
+    r.step(dashSteps(r));
+    expect(r.player.state).toBe('airborne');
+    while (r.player.energy.cooldown > 0.05) r.step();
+    r.input.press('dash');
+    r.step();
+    expect(r.player.state).toBe('airborne'); // still cooling down: the press waits in the buffer
+    r.step(4);
+    expect(r.player.state).toBe('dashing');
+  });
+
+  it('refuses to dash without enough energy and says so', () => {
+    const { r, seen } = withEvents({
+      tweak: (p) => {
+        p.energy.dashCost = 60;
+        p.dash.airDashes = 2;
+      },
+    });
+    r.player.spawn(-1500, -6000);
+    r.input.press('dash');
+    r.step();
+    r.input.release('dash');
+    r.step(dashSteps(r));
+    while (r.player.energy.cooldown > 0) r.step();
+    r.input.press('dash');
+    r.step(3);
+    expect(r.player.state).toBe('airborne');
+    expect(seen('dash:denied')).toHaveLength(1);
+  });
+
+  it('refills energy on landing and reports the landing speed', () => {
+    const { r, seen } = withEvents();
+    r.player.spawn(0, -400);
+    r.player.energy.spendDash(0);
+    r.step(60);
+    expect(r.player.state).toBe('grounded');
+    expect(r.player.energy.value).toBe(r.physics.energy.max);
+    expect(seen('energy:refill')).toContainEqual({ amount: r.physics.energy.dashCost, source: 'land' });
+    const [land] = seen('player:land') as { speed: number }[];
+    expect(land!.speed).toBeGreaterThan(500);
+  });
+
+  it('pays the thermal entry bonus when it rides into a thermal', () => {
+    const COLUMN: WindSampler = {
+      sample: (_x, _y, _t, out = { x: 0, y: 0 }) => ((out.x = out.y = 0), out),
+      thermalLift: (x) => (x > 0 ? 400 : 0),
+    };
+    const { r, seen } = withEvents({ wind: COLUMN });
+    r.player.spawn(-30, -3000);
+    r.player.energy.spendDash(0);
+    r.player.energy.spendDash(0);
+    r.player.body.vel.x = 600;
+    r.step(10);
+    expect(seen('energy:refill')).toContainEqual({ amount: r.physics.energy.thermalEntryRefill, source: 'thermal' });
+    expect(r.player.energy.value).toBeGreaterThan(r.physics.energy.thermalEntryRefill);
+  });
+
+  it('can hook an anchor in the middle of a dash', () => {
+    const r = rig({ anchors: [PIVOT] });
+    r.player.spawn(-300, -900);
+    r.input.press('right');
+    r.input.press('dash');
+    r.step(3);
+    expect(r.player.state).toBe('dashing');
+    r.setAim(PIVOT.x, PIVOT.y);
+    r.input.press('grapple');
+    r.step();
+    expect(r.player.state).toBe('swinging');
+  });
+
+  it('lands and reports an impact when a dash hits a branch', () => {
+    const { r, seen } = withEvents();
+    r.player.spawn(250, -450); // 140 px above LEDGE: about 7 dash steps after the wind-up
+    r.input.press('down');
+    r.input.press('dash');
+    r.step();
+    r.input.release('down'); // still holding down on a branch would drop through it
+    r.step(9);
+    expect(r.player.state).toBe('grounded');
+    expect(r.player.feetY).toBeCloseTo(-310, 9);
+    expect(seen('dash:impact')).toHaveLength(1);
+  });
+
+  it('announces the dash with its direction', () => {
+    const { r, seen } = withEvents();
+    r.player.spawn(-1500, -3000);
+    r.input.press('left');
+    r.input.press('dash');
+    r.step();
+    expect(seen('dash:start')).toEqual([{ x: r.player.body.pos.x, y: r.player.body.pos.y, dirX: -1, dirY: 0 }]);
+  });
+
+  it('can dash out of a glide', () => {
+    const r = rig();
+    startGlide(r, -1500);
+    r.input.press('right');
+    r.input.press('dash');
+    r.step();
+    expect(r.player.state).toBe('dashing');
+  });
+
+  it('starts full again after a respawn', () => {
+    const r = rig();
+    r.player.energy.spendDash(5);
+    r.player.spawn(0, 0);
+    expect(r.player.energy.value).toBe(r.physics.energy.max);
+    expect(r.player.energy.cooldown).toBe(0);
+  });
+});
+
+describe('PlayerEntity dashing, review rules', () => {
+  it('allows airDashes dashes per air stint, refreshed by landing or hooking a vine', () => {
+    const { r, seen } = withEvents({ anchors: [PIVOT] });
+    r.player.spawn(-300, -900);
+    r.input.press('dash');
+    r.step();
+    r.input.release('dash');
+    expect(r.player.state).toBe('dashing');
+    r.step(dashSteps(r));
+    while (r.player.energy.cooldown > 0) r.step();
+    r.input.press('dash');
+    r.step();
+    r.input.release('dash');
+    expect(r.player.state).toBe('airborne'); // no air dash left
+    expect(seen('dash:denied')).toHaveLength(1);
+    r.setAim(PIVOT.x, PIVOT.y);
+    r.input.press('grapple');
+    r.step();
+    expect(r.player.state).toBe('swinging');
+    r.input.release('grapple');
+    r.step();
+    r.input.press('dash');
+    r.step();
+    expect(r.player.state).toBe('dashing'); // the vine refreshed it
+  });
+
+  it('keeps only exitSpeedScale of the dash when it is cancelled into a swing', () => {
+    const r = rig({ anchors: [PIVOT] });
+    r.player.spawn(-300, -900);
+    r.input.press('right');
+    r.input.press('dash');
+    r.step(3);
+    r.setAim(PIVOT.x, PIVOT.y);
+    r.input.press('grapple');
+    r.step();
+    expect(r.player.state).toBe('swinging');
+    const speed = Math.hypot(r.player.body.vel.x, r.player.body.vel.y);
+    expect(speed).toBeLessThan(r.physics.dash.speed * r.physics.dash.exitSpeedScale + 50);
+  });
+
+  it('ends a dash early at the edge of the swamp', () => {
+    const r = rig();
+    r.player.spawn(1980, -3000);
+    r.input.press('right');
+    r.input.press('dash');
+    r.step(3);
+    expect(r.player.state).toBe('airborne');
+  });
+
+  it('dashes the way it faces when the pointer never moved or sits on the player', () => {
+    const r = rig();
+    r.player.spawn(0, -3000);
+    r.player.body.facing = -1;
+    r.setAim(500, -3500); // ignored: the pointer has not moved
+    r.input.press('dash');
+    r.step();
+    expect(r.player.body.vel).toEqual({ x: -r.physics.dash.speed, y: 0 });
+  });
+
+  it('faces the way it dashes', () => {
+    const r = rig();
+    r.player.spawn(0, -3000);
+    r.player.body.facing = 1;
+    r.input.setPointer(1, 1);
+    r.setAim(r.player.body.pos.x - 400, r.player.body.pos.y); // cursor to the left, no keys held
+    r.input.press('dash');
+    r.step();
+    expect(r.player.body.facing).toBe(-1);
+  });
+
+  it('forgets a dash pressed on the ground', () => {
+    const r = rig();
+    r.player.spawn(0, 0);
+    r.input.press('dash');
+    r.step();
+    r.input.press('jump');
+    r.step(2);
+    expect(r.player.state).toBe('airborne');
+  });
+
+  it('does not report a landing or refill on respawn or when letting go of the vine on the swamp', () => {
+    const { r, seen } = withEvents({ anchors: [HIGH] });
+    r.player.energy.spendDash(0);
+    r.player.spawn(0, 0);
+    r.setAim(HIGH.x, HIGH.y);
+    r.input.press('grapple');
+    r.step(3);
+    r.input.release('grapple');
+    r.step(2);
+    expect(r.player.state).toBe('grounded');
+    expect(seen('player:land')).toHaveLength(0);
+    expect(seen('energy:refill')).toHaveLength(0);
+  });
+
+  it('reports a dash landing as an impact, not also as a plain landing', () => {
+    const { r, seen } = withEvents();
+    r.player.spawn(250, -450); // 140 px above LEDGE: about 7 dash steps after the wind-up
+    r.input.press('down');
+    r.input.press('dash');
+    r.step();
+    r.input.release('down'); // still holding down on a branch would drop through it
+    r.step(9);
+    expect(seen('dash:impact')).toHaveLength(1);
+    expect(seen('player:land')).toHaveLength(0);
+  });
+});
+
+describe('PlayerEntity dashing, code review fixes', () => {
+  it('keeps only exitSpeedScale of a dash that lands', () => {
+    const r = rig();
+    r.player.spawn(-1500, -60);
+    r.input.press('right');
+    r.input.press('down');
+    r.input.press('dash');
+    r.step();
+    r.input.release('down');
+    r.input.release('right');
+    for (let i = 0; i < 10 && r.player.state === 'dashing'; i++) r.step();
+    expect(r.player.state).toBe('grounded');
+    const d = r.physics.dash;
+    expect(Math.abs(r.player.body.vel.x)).toBeLessThanOrEqual(d.speed * Math.SQRT1_2 * d.exitSpeedScale + 1);
+  });
+
+  it('passes through a branch on a level dash', () => {
+    const r = rig();
+    r.player.spawn(40, -305); // feet just below LEDGE's top (-310), left of it
+    r.input.press('right');
+    r.input.press('dash');
+    r.step(7); // the wind-up step plus 6 moving steps (~115 px)
+    expect(r.player.state).toBe('dashing');
+    expect(r.player.body.pos.x).toBeGreaterThan(150);
+  });
+
+  it('dashes the way it faces when the cursor sits on the player', () => {
+    const r = rig();
+    r.player.spawn(0, -3000);
+    r.player.body.facing = -1;
+    r.input.setPointer(5, 5);
+    r.setAim(r.player.body.pos.x + 3, r.player.body.pos.y);
+    r.input.press('dash');
+    r.step();
+    expect(r.player.body.vel).toEqual({ x: -r.physics.dash.speed, y: 0 });
+  });
+
+  it('gets its air dash back on landing', () => {
+    const r = rig();
+    r.player.spawn(-1500, -200);
+    r.input.press('dash');
+    r.step();
+    r.input.release('dash');
+    for (let i = 0; i < 120 && r.player.state !== 'grounded'; i++) r.step();
+    while (r.player.energy.cooldown > 0) r.step();
+    r.input.press('jump');
+    r.step(3);
+    r.input.press('dash');
+    r.step();
+    expect(r.player.state).toBe('dashing');
   });
 });
