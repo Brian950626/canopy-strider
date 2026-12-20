@@ -30,6 +30,32 @@
     "thermalRegenRate": 45,
     "thermalRearmTime": 1
   },
+  "seeds": {
+    "count": 12,
+    "minAltitude": 300,
+    "summitClearance": 120,
+    "perchShare": 0.6,
+    "hoverMin": 85,
+    "hoverMax": 115,
+    "perchFrom": 0.45,
+    "trunkClearance": 30,
+    "airOffsetMin": 200,
+    "airOffsetMax": 340,
+    "airDropMin": 10,
+    "airDropMax": 60,
+    "pickupRadius": 18
+  },
+  "unlocks": {
+    "doubleDash": {
+      "seeds": 4,
+      "name": "二段衝刺",
+      "extraAirDashes": 1
+    },
+    "airflowSight": {
+      "seeds": 8,
+      "name": "滑翔氣流視覺化"
+    }
+  },
   "feel": {
     "dashTrauma": 0.32,
     "dashStretch": 0.45,
@@ -40,7 +66,10 @@
     "landSquashPerSpeed": 0.0003,
     "maxLandSquash": 0.35,
     "squashStiffness": 420,
-    "squashDamping": 18
+    "squashDamping": 18,
+    "seedTrauma": 0.12,
+    "unlockTrauma": 0.3,
+    "summitTrauma": 0.45
   },
   "energyBar": {
     "x": 24,

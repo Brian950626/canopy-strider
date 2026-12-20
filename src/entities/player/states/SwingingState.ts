@@ -21,7 +21,7 @@ import { clamp } from '../../../core/MathUtils';
 import { GROUND_ID } from '../../../physics/CollisionSystem';
 import type { PlayerContext } from '../PlayerContext';
 import type { PlayerState } from '../PlayerStateMachine';
-import { feetY, groundControl, moveX, setFeetY } from '../PlayerMotion';
+import { feetY, groundControl, moveX, setFeetY, airDashAllowance } from '../PlayerMotion';
 
 // Safety bounds against degenerate DevPanel values, not tuning parameters.
 const MIN_TENSION = 0.01;
@@ -40,7 +40,7 @@ export const SwingingState: PlayerState<PlayerContext> = {
     // A jump pressed before hooking must not fire later, when letting go on the swamp.
     ctx.input.consumeBuffered('jump');
     // Hooking a vine refreshes the air dash; wind energy still limits how often it can be used.
-    ctx.airDashesLeft = ctx.settings.dash.airDashes;
+    ctx.airDashesLeft = airDashAllowance(ctx);
     ctx.coyoteTimer = 0;
     ctx.canCutJump = false;
     ctx.dropThroughId = null;

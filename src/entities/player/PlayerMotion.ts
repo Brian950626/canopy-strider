@@ -97,6 +97,11 @@ export function airControl(vx: number, axis: number, p: PlayerConfig, dt: number
   return approach(vx, axis * p.runSpeed, p.airAccel * dt);
 }
 
+/** Air dashes per air stint: the base allowance plus any unlocked extra ones. */
+export function airDashAllowance(ctx: PlayerContext): number {
+  return Math.max(0, ctx.settings.dash.airDashes + ctx.extraAirDashes);
+}
+
 /** Hook the aimed anchor if grapple was pressed recently and is still held. */
 export function tryHook(ctx: PlayerContext): boolean {
   const { input } = ctx;

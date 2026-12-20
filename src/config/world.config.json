@@ -44,5 +44,8 @@
     "autoPanSpeed": 420,
     "followSharpness": 6,
     "lookAhead": 140
+  },
+  "summit": {
+    "offset": 0
   }
 }

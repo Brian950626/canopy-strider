@@ -12,13 +12,13 @@
 import type { EventBus } from '../../core/EventBus';
 import type { GameEvents } from '../../core/GameEvents';
 import type { InputReader } from '../../core/InputManager';
-import { lerp, type Vec2 } from '../../core/MathUtils';
+import { lerp, type Vec2, clamp } from '../../core/MathUtils';
 import type { CollisionSystem } from '../../physics/CollisionSystem';
 import { VerletRope } from '../../physics/VerletRope';
 import { CALM_WIND, type WindSampler } from '../../physics/WindField';
 import { pickAnchor, type AnchorPoint } from './Grapple';
 import type { PlayerBody, PlayerContext, PlayerSettings } from './PlayerContext';
-import { emit, feetY, setFeetY } from './PlayerMotion';
+import { airDashAllowance, emit, feetY, setFeetY } from './PlayerMotion';
 import { PlayerStateMachine, type PlayerStateId } from './PlayerStateMachine';
 import { AirborneState } from './states/AirborneState';
 import { DashingState } from './states/DashingState';
@@ -87,6 +87,7 @@ export class PlayerEntity {
       dashDir: { x: 1, y: 0 },
       dashTimer: 0,
       airDashesLeft: settings.dash.airDashes,
+      extraAirDashes: 0,
       landing: null,
       grip: 1,
     };
@@ -114,6 +115,19 @@ export class PlayerEntity {
 
   set grip(value: number) {
     this.ctx.grip = value;
+  }
+
+  /** Extra air dashes per air stint from unlocked abilities (double dash). */
+  get extraAirDashes(): number {
+    return this.ctx.extraAirDashes;
+  }
+
+  /** Takes effect at once: an unlock in mid-air adds its dash now; removing one takes it away. */
+  set extraAirDashes(value: number) {
+    const next = Math.max(0, Math.round(value));
+    const delta = next - this.ctx.extraAirDashes;
+    this.ctx.extraAirDashes = next;
+    this.ctx.airDashesLeft = clamp(this.ctx.airDashesLeft + delta, 0, airDashAllowance(this.ctx));
   }
 
   /** Wind energy, spent by the air dash. */
@@ -160,7 +174,7 @@ export class PlayerEntity {
     ctx.dropThroughTimer = 0;
     ctx.glideCharge = 0;
     ctx.energy.reset();
-    ctx.airDashesLeft = ctx.settings.dash.airDashes;
+    ctx.airDashesLeft = airDashAllowance(ctx);
     ctx.dashTimer = 0;
     ctx.landing = null;
     body.vel.x = body.vel.y = 0;

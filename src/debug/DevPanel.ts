@@ -41,6 +41,8 @@ export interface LoopStats {
   dashCooldown: number;
   biome: string;
   weather: string;
+  /** Seeds, clock and unlocked abilities of the current climb. */
+  climb: string;
 }
 
 export interface DevPanelHooks {
@@ -70,6 +72,15 @@ export interface DevPanelHooks {
   /** Parallax silhouettes or particles settings changed: rebuild them. */
   onEnvironmentChanged(): void;
   onToggleMute(): void;
+  /** Seed placement settings changed: place them again and restart the climb. */
+  onSeedsChanged(): void;
+  /** Unlock thresholds or bonus dashes changed: apply what is unlocked now. */
+  onUnlocksChanged(): void;
+  /** Collect the next remaining seed (or all of them) as if touched. */
+  onCollectSeeds(all: boolean): void;
+  onRestartClimb(): void;
+  /** Stand on the summit branch (finishes the climb). */
+  onGoSummit(): void;
 }
 
 type Range = readonly [min: number, max: number, step?: number];
@@ -248,6 +259,25 @@ const DASH_FEEL_RANGES: Record<string, Range> = {
   maxLandSquash: [0, 0.5, 0.01],
   squashStiffness: [0, 3000, 10],
   squashDamping: [0, 120, 1],
+  seedTrauma: [0, 1, 0.01],
+  unlockTrauma: [0, 1, 0.01],
+  summitTrauma: [0, 1, 0.01],
+};
+
+const SEED_RANGES: Record<string, Range> = {
+  count: [0, 40, 1],
+  minAltitude: [0, 3000, 10],
+  summitClearance: [0, 600, 5],
+  perchShare: [0, 1, 0.01],
+  hoverMin: [0, 250, 1],
+  hoverMax: [0, 250, 1],
+  perchFrom: [0, 1, 0.01],
+  trunkClearance: [0, 200, 1],
+  airOffsetMin: [0, 800, 5],
+  airOffsetMax: [0, 800, 5],
+  airDropMin: [0, 300, 1],
+  airDropMax: [0, 300, 1],
+  pickupRadius: [2, 80, 1],
 };
 
 const ENERGY_BAR_RANGES: Record<string, Range> = {
@@ -372,6 +402,72 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     grassPerBranch: [0, 20, 1],
   },
   muteButton: { alpha: ALPHA, iconScale: [0.1, 1, 0.01], size: [16, 120, 1], radius: [0, 60, 1] },
+  airflow: {
+    radius: [40, 600, 5], // the streak count grows with (radius / spacing)^2
+    spacing: [24, 160, 1],
+    minSpeed: [0, 200, 1],
+    lengthScale: [0, 1, 0.01],
+    minLength: [0, 80, 1],
+    maxLength: [0, 160, 1],
+    flowSpeed: [0, 4, 0.05],
+    travel: [0, 120, 1],
+    width: [0.5, 6, 0.5],
+    alpha: ALPHA,
+    thermalThreshold: [0, 400, 5],
+    fadeIn: [0, 20, 0.5],
+    fadeOut: [0, 20, 0.5],
+  },
+  seedView: {
+    radius: [2, 30, 0.5],
+    glowRadius: [0, 80, 1],
+    glowAlpha: ALPHA,
+    bobAmount: [0, 30, 0.5],
+    bobSpeed: [0, 5, 0.05],
+    swirlRadius: [0, 60, 0.5],
+    swirlSpeed: [0, 5, 0.05],
+    swirlWidth: [0, 6, 0.5],
+    swirlSpan: [0, 2, 0.05],
+    swirlAlpha: ALPHA,
+    burstCount: [0, 60, 1],
+    burstSpeed: [0, 600, 5],
+    burstTime: [0.05, 3, 0.05],
+    burstSize: [0.5, 12, 0.5],
+    burstDrag: [0, 20, 0.5],
+  },
+  summitBeacon: {
+    height: [0, 3000, 10],
+    width: [0, 600, 5],
+    alpha: ALPHA,
+    ringRadius: [0, 160, 1],
+    ringWidth: [0, 12, 0.5],
+    ringAlpha: ALPHA,
+    pulseSpeed: [0, 5, 0.05],
+    pulseAmount: [0, 1, 0.01],
+  },
+  progressHud: {
+    x: [0, 400, 1],
+    top: [0, 600, 1],
+    bottomMargin: [0, 600, 1],
+    width: [2, 40, 1],
+    cornerRadius: [0, 20, 0.5],
+    trackAlpha: ALPHA,
+    bandAlpha: ALPHA,
+    markerRadius: [1, 20, 0.5],
+    bestWidth: [0, 40, 1],
+    bestStroke: [0, 8, 0.5],
+    seedOffset: [-60, 60, 1],
+    seedRadius: [1, 12, 0.5],
+    seedStroke: [0, 6, 0.5],
+    summitRadius: [1, 20, 0.5],
+    fontSize: [8, 40, 1],
+    textX: [0, 800, 1],
+    textY: [0, 800, 1],
+    bannerFontSize: [8, 80, 1],
+    bannerY: ALPHA,
+    bannerTime: [0.2, 8, 0.1],
+    bannerFade: [0, 2, 0.05],
+  },
+  results: { backdropAlpha: ALPHA, titleSize: [12, 60, 1], textSize: [10, 36, 1], width: [240, 900, 10], radius: [0, 40, 1] },
   anchor: {
     radius: [1, 30, 0.5],
     ringRadius: [1, 60, 0.5],
@@ -402,7 +498,8 @@ export class DevPanel {
     // With folders open the panel is taller than the window. Scroll inside the panel, never
     // the page: focusing a control below the fold would otherwise scroll the game canvas away.
     const wrapper = this.pane.element.parentElement;
-    if (wrapper) Object.assign(wrapper.style, { position: 'fixed', maxHeight: 'calc(100vh - 16px)', overflowY: 'auto' });
+    // Above the results screen, so debug tools stay usable while it is open.
+    if (wrapper) Object.assign(wrapper.style, { position: 'fixed', maxHeight: 'calc(100vh - 16px)', overflowY: 'auto', zIndex: '20' });
     this.setHidden(!DevPanel.requestedByUrl());
 
     this.buildStats();
@@ -416,6 +513,7 @@ export class DevPanel {
     this.buildWind();
     this.buildJuice();
     this.buildDash();
+    this.buildClimb();
     this.buildWeatherAndAudio();
     this.buildTree();
     this.buildPalette();
@@ -431,6 +529,11 @@ export class DevPanel {
 
   get visible(): boolean {
     return !this.pane.hidden;
+  }
+
+  /** Show values the game changed itself (e.g. a new tree seed from the results screen). */
+  refresh(): void {
+    this.pane.refresh();
   }
 
   toggle(): void {
@@ -479,6 +582,7 @@ export class DevPanel {
     f.addBinding(this.stats, 'dashCooldown', { ...ro, label: 'dash cooldown', format: (v: number) => v.toFixed(2) });
     f.addBinding(this.stats, 'biome', { ...ro });
     f.addBinding(this.stats, 'weather', { ...ro });
+    f.addBinding(this.stats, 'climb', { ...ro });
   }
 
   /** The values asked for most while tuning the swing, at the top of the panel. */
@@ -601,6 +705,29 @@ export class DevPanel {
     bindValues(f.addFolder({ title: 'energy', expanded: false }), a.energy, ENERGY_RANGES, noop);
     bindValues(f.addFolder({ title: 'feel (shake, squash)', expanded: false }), a.feel, DASH_FEEL_RANGES, noop);
     bindValues(f.addFolder({ title: 'energy bar', expanded: false }), a.energyBar, ENERGY_BAR_RANGES, noop);
+  }
+
+  /** Wind seeds, ability unlocks and the summit goal (abilities.config + world.config). */
+  private buildClimb(): void {
+    const a = this.config.abilities;
+    const f = this.pane.addFolder({ title: 'Climb · seeds & summit', expanded: false });
+    f.addButton({ title: 'Collect next seed' }).on('click', () => this.hooks.onCollectSeeds(false));
+    f.addButton({ title: 'Collect all seeds' }).on('click', () => this.hooks.onCollectSeeds(true));
+    f.addButton({ title: 'Restart climb' }).on('click', () => this.hooks.onRestartClimb());
+    f.addButton({ title: 'Go: summit (finish)' }).on('click', () => this.hooks.onGoSummit());
+    bindValues(f.addFolder({ title: 'seeds', expanded: false }), a.seeds, SEED_RANGES, () => this.hooks.onSeedsChanged());
+    const unlocks = f.addFolder({ title: 'unlocks (seeds needed)', expanded: false });
+    for (const [id, unlock] of Object.entries(a.unlocks)) {
+      unlocks
+        .addBinding(unlock, 'seeds', { label: `${unlock.name} (${id})`, min: 0, max: 40, step: 1 })
+        .on('change', () => this.hooks.onUnlocksChanged());
+    }
+    unlocks
+      .addBinding(a.unlocks.doubleDash, 'extraAirDashes', { label: '二段衝刺 extra dashes', min: 0, max: 3, step: 1 })
+      .on('change', () => this.hooks.onUnlocksChanged());
+    f.addBinding(this.config.world.summit, 'offset', { label: 'summit offset', min: -1500, max: 300, step: 10 }).on('change', () =>
+      this.hooks.onSeedsChanged(),
+    );
   }
 
   /** Preview any altitude and weather without climbing (top of the panel, open by default). */

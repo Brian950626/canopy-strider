@@ -15,16 +15,22 @@ import { DevPanel, type DebugState, type LoopStats } from './debug/DevPanel';
 import { PlayerEntity } from './entities/player/PlayerEntity';
 import { CollisionSystem } from './physics/CollisionSystem';
 import { WindField, type WindLayout } from './physics/WindField';
+import { AirflowSight } from './rendering/AirflowSight';
 import { AmbientParticles } from './rendering/AmbientParticles';
 import { Camera } from './rendering/Camera';
+import { CollectibleRenderer } from './rendering/CollectibleRenderer';
 import { EnergyBar } from './rendering/EnergyBar';
 import { JuicyEffects } from './rendering/JuicyEffects';
 import { ParallaxBackground } from './rendering/ParallaxBackground';
+import { HUD_BANDS, ProgressHud, formatTime, hudBandAltitude } from './rendering/ProgressHud';
+import { ResultsOverlay } from './ui/ResultsOverlay';
 import { WeatherRenderer } from './rendering/WeatherRenderer';
 import { PlayerRenderer } from './rendering/PlayerRenderer';
 import { TreeRenderer } from './rendering/TreeRenderer';
 import { WindRenderer } from './rendering/WindRenderer';
 import { BiomeManager } from './world/BiomeManager';
+import { RunProgress } from './world/RunProgress';
+import { SeedField, placeSeeds, summitAltitude } from './world/SeedField';
 import { generateTree, trunkAt, type TreeData } from './world/TreeGenerator';
 import { WeatherSystem } from './world/WeatherSystem';
 
@@ -35,6 +41,12 @@ const WIND_SEED_SALT = 0x3f1d;
 const SHAKE_SEED_SALT = 0x51a7;
 const WEATHER_SEED_SALT = 0x7e47;
 const PARTICLE_SEED_SALT = 0x9a27;
+/** New trees from the results screen take a seed in the DevPanel's seed range. */
+const WORLD_SEED_RANGE = 100000;
+/** DevPanel 'Go: summit' places the climber this far above a raised finish line. */
+const GO_SUMMIT_MARGIN = 10;
+/** Any of these pressed starts the climb clock. */
+const ACTIONS = ['left', 'right', 'up', 'down', 'jump', 'grapple', 'dash'] as const;
 
 async function bootstrap(): Promise<void> {
   const config = createConfig();
@@ -108,6 +120,78 @@ async function bootstrap(): Promise<void> {
   energyBar.connect(events);
   app.stage.addChild(energyBar.view);
 
+  // The climb: wind seeds to collect, abilities they unlock, the summit goal and results.
+  const collectibles = new CollectibleRenderer(config.render.seedView, config.render.summitBeacon);
+  const airflow = new AirflowSight(config.render.airflow);
+  world.addChildAt(collectibles.view, world.getChildIndex(playerRenderer.view));
+  world.addChildAt(airflow.view, world.getChildIndex(playerRenderer.view));
+  const hud = new ProgressHud(config.render.progressHud);
+  app.stage.addChild(hud.view);
+  let summit = 0;
+  let summitPoint = { x: 0, y: 0 };
+  let seedField = new SeedField([], config.abilities.seeds);
+  let bandColors: number[] = [];
+  const run = new RunProgress(config.abilities.unlocks, 0);
+  /** This session's best time per tree seed (saving is a later milestone). */
+  const bestTimes = new Map<number, number>();
+  const placeClimb = () => {
+    summit = summitAltitude(tree, config.world.summit);
+    let top = tree.branches[0];
+    for (const b of tree.branches) if (!top || b.altitude > top.altitude) top = b;
+    if (top) {
+      const mid = Math.floor(top.points.length / 2);
+      const onBranch = top.points[mid]!.y - top.widths[mid]! / 2 - config.render.summitBeacon.ringRadius;
+      // On the top branch, or up at the finish line when summit.offset raises it above.
+      summitPoint = { x: top.points[mid]!.x, y: Math.min(onBranch, tree.groundY - summit) };
+    }
+    seedField = new SeedField(placeSeeds(tree, config.abilities.seeds, summit, config.world.seed, config.world.ground.halfWidth), config.abilities.seeds);
+    refreshBands();
+  };
+  const refreshBands = () => {
+    bandColors = Array.from({ length: HUD_BANDS }, (_, i) => biomes.sample(hudBandAltitude(i, summit)).palette.particle);
+  };
+  const applyAbilities = () => {
+    player.extraAirDashes = run.has('doubleDash') ? config.abilities.unlocks.doubleDash.extraAirDashes : 0;
+  };
+  const resetClimb = () => {
+    seedField.reset(); // every seed back on the tree
+    run.reset(seedField.spots.length);
+    applyAbilities();
+    collectibles.reset();
+    airflow.reset();
+    hud.reset();
+    results.hide();
+  };
+  /** Count collected seeds and announce what they unlock. */
+  const gainSeeds = (spots: { id: number; x: number; y: number }[]) => {
+    for (const spot of spots) {
+      const unlocked = run.addSeeds(1);
+      events.emit('seed:collect', { id: spot.id, x: spot.x, y: spot.y, count: run.seeds, total: seedField.spots.length });
+      for (const id of unlocked) events.emit('ability:unlock', { ability: id, name: config.abilities.unlocks[id].name });
+    }
+    if (spots.length > 0) applyAbilities();
+  };
+  const results = new ResultsOverlay(
+    config.render.results,
+    () => newClimb(false),
+    () => newClimb(true),
+  );
+  events.on('seed:collect', (e) => {
+    collectibles.burst(e.x, e.y);
+    juice.addTrauma(config.abilities.feel.seedTrauma);
+  });
+  events.on('ability:unlock', (e) => {
+    hud.announce(`解鎖能力：${e.name}`);
+    juice.addTrauma(config.abilities.feel.unlockTrauma);
+  });
+  events.on('run:finish', (e) => {
+    juice.addTrauma(config.abilities.feel.summitTrauma);
+    const best = bestTimes.get(config.world.seed) ?? null;
+    const abilities = run.unlocked().map((id) => config.abilities.unlocks[id].name);
+    results.show({ time: e.time, seeds: e.seeds, total: e.total, abilities, best, assisted: run.assisted });
+    if (!run.assisted && (best === null || e.time < best)) bestTimes.set(config.world.seed, e.time);
+  });
+
   const altitudeOf = (y: number) => tree.groundY - y;
   const spawnPlayer = () => {
     const p = config.physics.player;
@@ -116,6 +200,8 @@ async function bootstrap(): Promise<void> {
     weather.reset();
     camera.setPosition(player.body.pos.x, altitudeOf(player.body.pos.y) + config.world.camera.lookAhead);
   };
+  placeClimb();
+  resetClimb();
   spawnPlayer();
 
   const debug: DebugState = {
@@ -146,6 +232,7 @@ async function bootstrap(): Promise<void> {
     windY: 0,
     biome: '',
     weather: '',
+    climb: '',
     energy: 0,
     dashCooldown: 0,
   };
@@ -166,7 +253,20 @@ async function bootstrap(): Promise<void> {
     player.setWorld(collision, tree.anchors);
     juice.reset();
     weather.reset();
+    placeClimb();
+    resetClimb();
   };
+  /** Climb again (the same tree) or on a new one, from the start. */
+  function newClimb(newTree: boolean): void {
+    if (newTree) {
+      config.world.seed = Math.floor(Math.random() * WORLD_SEED_RANGE);
+      regenerate();
+      devPanel.refresh(); // shows the new seed; its change event would only regenerate again
+      worldDirty = false;
+    }
+    resetClimb(); // first, so the spawn refills dashes without last climb's unlocks
+    spawnPlayer();
+  }
   const applyResolution = () => {
     const resolution = Math.min(window.devicePixelRatio || 1, config.render.display.resolutionCap);
     app.renderer.resize(app.screen.width, app.screen.height, resolution);
@@ -183,6 +283,7 @@ async function bootstrap(): Promise<void> {
 
   const shake: Vec2 = { x: 0, y: 0 };
   const renderCamera = { x: 0, altitude: 0 };
+  const renderPlayer: Vec2 = { x: 0, y: 0 };
   let lastSimTime = 0;
   const loop = new GameLoop(config.physics.loop, {
     update: (dt) => {
@@ -194,11 +295,23 @@ async function bootstrap(): Promise<void> {
       }
       input.beginStep(dt);
       updateAim();
-      if (input.wasPressed('grapple')) sound.playGrappleFire();
       weather.update(dt, altitudeOf(player.feetY), player.body.pos.x);
+      // At the summit the climber stands still under the results screen.
+      if (run.finished) {
+        player.hold();
+        camera.hold();
+        return;
+      }
+      if (!run.started && ACTIONS.some((action) => input.wasPressed(action) || input.isDown(action))) run.begin();
+      if (input.wasPressed('grapple')) sound.playGrappleFire();
       player.grip = weather.grip; // a wet trunk in the storm is slippery
       player.update(dt, input, aim);
       const { body } = player;
+      const size = config.physics.player;
+      gainSeeds(seedField.collect(SeedField.sweep(body.prevPos, body.pos, size.width, size.height)));
+      if (run.update(dt, altitudeOf(player.feetY), summit)) {
+        events.emit('run:finish', { time: run.time, seeds: run.seeds, total: seedField.spots.length });
+      }
       juice.stepSquash(dt);
       // prevPos, so a ghost is never drawn ahead of the interpolated player; dense while dashing.
       const speed = Math.hypot(body.vel.x, body.vel.y);
@@ -214,6 +327,7 @@ async function bootstrap(): Promise<void> {
       const camAltitude = camera.renderAltitude(a);
       renderCamera.x = camX;
       renderCamera.altitude = camAltitude;
+      player.renderPosition(a, renderPlayer);
       // Shake moves only the drawn world, never the simulation camera or the aim.
       juice.shakeOffset(shake);
       world.scale.set(zoom);
@@ -239,7 +353,7 @@ async function bootstrap(): Promise<void> {
   // Panel edits only mark work; it is done once per frame, before the loop ticks.
   let worldDirty = false;
   let visualsDirty = false;
-  new DevPanel(config, debug, stats, {
+  const devPanel = new DevPanel(config, debug, stats, {
     onWorldChanged: () => (worldDirty = true),
     onVisualsChanged: () => (visualsDirty = true),
     onDisplayChanged: applyResolution,
@@ -252,16 +366,45 @@ async function bootstrap(): Promise<void> {
     onShowWindChanged: (visible) => (windRenderer.visible = visible),
     onTestJuice: () => juice.onGrappleHit(),
     onRefillEnergy: () => player.energy.reset(),
-    onPreviewAltitude: (altitude) => previewAt(altitude),
+    onPreviewAltitude: (altitude) => {
+      run.markAssisted();
+      previewAt(altitude);
+    },
     onWeatherModeChanged: (mode) => (weather.mode = mode),
     onEnvironmentChanged: () => parallax.rebuild(),
     onToggleMute: () => toggleMute(),
+    onSeedsChanged: () => {
+      placeClimb();
+      resetClimb();
+      run.markAssisted();
+    },
+    onUnlocksChanged: () => applyAbilities(),
+    onCollectSeeds: (all) => {
+      const next = all ? seedField.remaining : seedField.remaining.slice(0, 1);
+      run.markAssisted();
+      gainSeeds(next.filter((spot) => seedField.take(spot.id)));
+    },
+    onRestartClimb: () => newClimb(false),
+    onGoSummit: () => {
+      run.markAssisted();
+      previewAt(summit);
+      // A raised summit (summit.offset > 0) is above every branch: stand at the line itself.
+      // Just above the line: the next step's gravity must not drop it back under before the check.
+      if (altitudeOf(player.feetY) < summit) player.spawn(player.body.pos.x, tree.groundY - summit - GO_SUMMIT_MARGIN);
+    },
   });
 
   app.ticker.add((ticker) => {
-    if (worldDirty) regenerate();
+    if (worldDirty) {
+      regenerate();
+      run.markAssisted(); // a tree edited mid-climb is not a fair time
+    }
     else if (visualsDirty) redraw();
-    if (visualsDirty) applyMuteStyle();
+    if (visualsDirty) {
+      applyMuteStyle();
+      hud.applyStyle();
+      refreshBands();
+    }
     worldDirty = visualsDirty = false;
 
     // elapsedMS is raw (not capped by the ticker's minFPS); GameLoop does its own clamping.
@@ -288,6 +431,26 @@ async function bootstrap(): Promise<void> {
     particles.update(simDt, viewRect, sample.atmosphere, weather.gustTilt(wind, renderCamera.x, centreY, player.time));
     parallax.renderParticles(particles, sample);
     weatherView.render(weather, sample, tree, wind, viewRect, app.screen.width, app.screen.height, player.time);
+    collectibles.step(simDt);
+    collectibles.render(seedField.spots, (id) => seedField.isCollected(id), summitPoint, simNow);
+    airflow.update(simDt, run.has('airflowSight') && player.state === 'gliding');
+    airflow.render(wind, renderPlayer.x, renderPlayer.y, simNow);
+    hud.render(
+      {
+        altitude: altitudeOf(player.feetY),
+        bestAltitude: run.bestAltitude,
+        summit,
+        time: run.time,
+        seeds: seedField.spots,
+        isCollected: (id) => seedField.isCollected(id),
+        collected: seedField.collected,
+        bandColors,
+      },
+      app.screen.width,
+      app.screen.height,
+      frameSeconds,
+    );
+    stats.climb = `${seedField.collected}/${seedField.spots.length} ${formatTime(run.time)} ${run.unlocked().join(',') || '-'}${run.finished ? ' ✓' : ''}`;
     const speedNow = Math.hypot(player.body.vel.x, player.body.vel.y);
     sound.updateWind(speedNow, altitudeOf(player.feetY), player.state === 'gliding');
     stats.biome = sample.blend > 0 ? `${sample.name} (${Math.round(sample.blend * 100)}%)` : sample.name;
@@ -311,7 +474,7 @@ async function bootstrap(): Promise<void> {
   });
 
   // Dev-only handle for automated browser checks (Playwright, Antigravity); not in production builds.
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, climb: () => ({ seedField, summit, results }) } });
 
   // Preview: stand on the branch closest to an altitude (or on the swamp), camera on it.
   function previewAt(altitude: number): void {
@@ -353,6 +516,16 @@ async function bootstrap(): Promise<void> {
     refreshMute();
   }
   muteButton.addEventListener('click', toggleMute);
+  window.addEventListener('keydown', (e) => {
+    if (!results.visible || e.repeat) return;
+    const t = e.target as HTMLElement | null;
+    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return; // typing in the DevPanel
+    if (e.code === 'Enter' && t?.tagName === 'BUTTON') return; // the focused button acts on Enter itself
+    const replay = e.code === 'KeyR' || e.code === 'Enter';
+    if (!replay && e.code !== 'KeyN') return;
+    e.preventDefault();
+    newClimb(!replay);
+  });
   window.addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement | null;
     if (e.code === 'KeyM' && !e.repeat && !(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'))) toggleMute();

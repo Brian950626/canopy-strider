@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import audioConfigJson from '../../src/config/audio.config.json';
 import {
+  chimeFrequency,
   pinkNoise,
   SoundSynthesizer,
   windParams,
@@ -321,5 +322,136 @@ describe('SoundSynthesizer with a Web Audio context', () => {
     const graph = fake.nodes.length;
     bus.emit('dash:impact', { speed: 1150 });
     expect(fake.nodes.length).toBeGreaterThan(graph);
+  });
+});
+
+describe('chimeFrequency', () => {
+  it('rises with count across a run and is deterministic', () => {
+    const chime = makeConfig().chime;
+    const total = 12;
+    let prev = chimeFrequency(1, total, chime);
+    expect(prev).toBeCloseTo(chime.baseFrequency, 10);
+    expect(chimeFrequency(1, total, chime)).toBe(prev);
+
+    for (let count = 2; count <= total; count++) {
+      const next = chimeFrequency(count, total, chime);
+      expect(next).toBeGreaterThan(prev);
+      expect(next).toBeLessThanOrEqual(20000);
+      prev = next;
+    }
+  });
+
+  it('wraps one octave up after the scale length and clamps to [20, 20000]', () => {
+    const chime = makeConfig().chime;
+    const scaleLen = chime.scaleSemitones.length;
+    const first = chimeFrequency(1, 12, chime);
+    const wrapped = chimeFrequency(1 + scaleLen, 12, chime);
+    expect(wrapped).toBeCloseTo(first * 2, 10);
+
+    const second = chimeFrequency(2, 12, chime);
+    const secondWrapped = chimeFrequency(2 + scaleLen, 12, chime);
+    expect(secondWrapped).toBeCloseTo(second * 2, 10);
+
+    const extreme = chimeFrequency(1000, 12, chime);
+    expect(Number.isFinite(extreme)).toBe(true);
+    expect(extreme).toBe(20000);
+  });
+
+  it('returns finite values >= 20 (matching count 1) for count 0, negative, and non-finite inputs', () => {
+    const chime = makeConfig().chime;
+    const first = chimeFrequency(1, 12, chime);
+    const invalidCounts = [0, -1, -99, Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY];
+
+    for (const count of invalidCounts) {
+      const hz = chimeFrequency(count, 12, chime);
+      expect(Number.isFinite(hz)).toBe(true);
+      expect(hz).toBeGreaterThanOrEqual(20);
+      expect(hz).toBeLessThanOrEqual(20000);
+      expect(hz).toBeCloseTo(first, 10);
+    }
+  });
+});
+
+describe('chime, unlock and summit sounds', () => {
+  it('safely no-ops before and after unlock when createContext returns null', () => {
+    const synth = new SoundSynthesizer(makeConfig(), () => null);
+    expect(() => {
+      synth.playSeedChime(1, 12);
+      synth.playSeedChime(12, 12);
+      synth.playUnlock();
+      synth.playSummit();
+    }).not.toThrow();
+
+    synth.unlock();
+    expect(() => {
+      synth.playSeedChime(0, 12);
+      synth.playSeedChime(Number.NaN, 12);
+      synth.playUnlock();
+      synth.playSummit();
+    }).not.toThrow();
+  });
+
+  it('creates no nodes while suspended and creates nodes for each sound when running', () => {
+    const suspended = fakeContext('suspended');
+    const suspendedSynth = new SoundSynthesizer(makeConfig(), () => suspended.ctx);
+    suspendedSynth.unlock();
+    const baseSuspended = suspended.nodes.length;
+    suspendedSynth.playSeedChime(3, 12);
+    suspendedSynth.playUnlock();
+    suspendedSynth.playSummit();
+    expect(suspended.nodes.length).toBe(baseSuspended);
+
+    const running = fakeContext('running');
+    const synth = new SoundSynthesizer(makeConfig(), () => running.ctx);
+    synth.unlock();
+
+    const beforeChime = running.nodes.length;
+    synth.playSeedChime(1, 12);
+    const partialChimeNodes = running.nodes.length - beforeChime;
+    expect(partialChimeNodes).toBeGreaterThan(0);
+
+    (running.ctx as unknown as { currentTime: number }).currentTime += 1; // past the chime rate limit
+    const beforeCompleteChime = running.nodes.length;
+    synth.playSeedChime(12, 12);
+    const completeChimeNodes = running.nodes.length - beforeCompleteChime;
+    expect(completeChimeNodes).toBeGreaterThan(partialChimeNodes);
+
+    const beforeUnlock = running.nodes.length;
+    synth.playUnlock();
+    expect(running.nodes.length).toBeGreaterThan(beforeUnlock);
+
+    const beforeSummit = running.nodes.length;
+    synth.playSummit();
+    expect(running.nodes.length).toBeGreaterThan(beforeSummit);
+  });
+});
+
+describe('SoundSynthesizer climb events', () => {
+  it('chimes on a seed, plays a fanfare on an unlock and a chord at the summit', () => {
+    const synth = new SoundSynthesizer(makeConfig(), () => null);
+    const chime = vi.spyOn(synth, 'playSeedChime');
+    const unlock = vi.spyOn(synth, 'playUnlock');
+    const summit = vi.spyOn(synth, 'playSummit');
+    const bus = new EventBus<GameEvents>();
+    synth.connect(bus);
+    bus.emit('seed:collect', { id: 3, x: 0, y: 0, count: 4, total: 12 });
+    bus.emit('ability:unlock', { ability: 'doubleDash', name: '二段衝刺' });
+    bus.emit('run:finish', { time: 80, seeds: 4, total: 12 });
+    expect(chime).toHaveBeenCalledWith(4, 12);
+    expect(unlock).toHaveBeenCalledTimes(1);
+    expect(summit).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SoundSynthesizer chime pile-ups', () => {
+  it('plays one chime when several seeds come in at the same moment', () => {
+    const fake = fakeContext('running');
+    const synth = new SoundSynthesizer(makeConfig(), () => fake.ctx);
+    synth.unlock();
+    const graph = fake.nodes.length;
+    synth.playSeedChime(1, 12);
+    const one = fake.nodes.length - graph;
+    for (let i = 2; i <= 12; i++) synth.playSeedChime(i, 12);
+    expect(fake.nodes.length - graph).toBe(one);
   });
 });

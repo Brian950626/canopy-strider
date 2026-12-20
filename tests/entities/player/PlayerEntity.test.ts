@@ -993,6 +993,56 @@ describe('PlayerEntity dashing, review rules', () => {
     expect(r.player.state).toBe('dashing'); // the vine refreshed it
   });
 
+  it('gives one more air dash per stint once double dash is unlocked (extraAirDashes)', () => {
+    const { r, seen } = withEvents();
+    r.player.extraAirDashes = 1;
+    r.player.spawn(-300, -900);
+    for (let i = 0; i < 2; i++) {
+      r.input.press('dash');
+      r.step();
+      r.input.release('dash');
+      expect(r.player.state).toBe('dashing');
+      r.step(dashSteps(r));
+      while (r.player.energy.cooldown > 0) r.step();
+    }
+    expect(seen('dash:start')).toHaveLength(2);
+    expect(seen('dash:denied')).toHaveLength(0);
+  });
+
+  it('applies a double dash unlocked in mid-air at once, and a removed one too', () => {
+    const { r, seen } = withEvents();
+    r.player.spawn(-300, -900); // airborne, 1 dash left
+    r.player.extraAirDashes = 1; // unlocked by an air seed: 2 now
+    for (let i = 0; i < 2; i++) {
+      r.input.press('dash');
+      r.step();
+      r.input.release('dash');
+      r.step(dashSteps(r));
+      while (r.player.energy.cooldown > 0) r.step();
+    }
+    expect(seen('dash:start')).toHaveLength(2);
+    r.player.energy.reset();
+    r.player.extraAirDashes = 0;
+    r.input.press('dash');
+    r.step();
+    expect(seen('dash:start')).toHaveLength(2); // none left
+  });
+
+  it('starts a fresh climb with only the base dashes after extraAirDashes is cleared', () => {
+    const { r, seen } = withEvents();
+    r.player.extraAirDashes = 1;
+    r.player.spawn(-300, -900);
+    r.player.extraAirDashes = 0; // a new climb clears the unlock after respawning
+    for (let i = 0; i < 2; i++) {
+      r.input.press('dash');
+      r.step();
+      r.input.release('dash');
+      r.step(dashSteps(r));
+      while (r.player.energy.cooldown > 0) r.step();
+    }
+    expect(seen('dash:start')).toHaveLength(1);
+  });
+
   it('keeps only exitSpeedScale of the dash when it is cancelled into a swing', () => {
     const r = rig({ anchors: [PIVOT] });
     r.player.spawn(-300, -900);

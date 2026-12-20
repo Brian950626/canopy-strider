@@ -7,7 +7,7 @@
 import { GROUND_ID } from '../../../physics/CollisionSystem';
 import type { PlayerContext } from '../PlayerContext';
 import type { PlayerState } from '../PlayerStateMachine';
-import { feetY, groundControl, moveX, setFeetY, tryHook } from '../PlayerMotion';
+import { feetY, groundControl, moveX, setFeetY, tryHook, airDashAllowance } from '../PlayerMotion';
 
 export const GroundedState: PlayerState<PlayerContext> = {
   id: 'grounded',
@@ -19,7 +19,7 @@ export const GroundedState: PlayerState<PlayerContext> = {
     ctx.dropThroughId = null;
     ctx.dropThroughTimer = 0;
     ctx.glideCharge = 0;
-    ctx.airDashesLeft = ctx.settings.dash.airDashes;
+    ctx.airDashesLeft = airDashAllowance(ctx);
   },
 
   update(ctx, dt) {

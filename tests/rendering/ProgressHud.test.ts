@@ -1,0 +1,30 @@
+import { describe, expect, it } from 'vitest';
+import { formatTime, progressY } from '../../src/rendering/ProgressHud';
+
+describe('formatTime', () => {
+  it('shows minutes, seconds and tenths, never rounding up into the next second', () => {
+    expect(formatTime(0)).toBe('0:00.0');
+    expect(formatTime(65.34)).toBe('1:05.3');
+    expect(formatTime(59.99)).toBe('0:59.9');
+    expect(formatTime(3599.99)).toBe('59:59.9');
+  });
+
+  it('treats negative and non-finite times as zero', () => {
+    expect(formatTime(-3)).toBe('0:00.0');
+    expect(formatTime(Number.NaN)).toBe('0:00.0');
+  });
+});
+
+describe('progressY', () => {
+  it('maps the start to the bottom of the bar and the summit to its top', () => {
+    expect(progressY(0, 5000, 100, 600)).toBe(600);
+    expect(progressY(5000, 5000, 100, 600)).toBe(100);
+    expect(progressY(2500, 5000, 100, 600)).toBe(350);
+  });
+
+  it('stays on the bar below the start, above the summit and with no summit', () => {
+    expect(progressY(-200, 5000, 100, 600)).toBe(600);
+    expect(progressY(9000, 5000, 100, 600)).toBe(100);
+    expect(progressY(100, 0, 100, 600)).toBe(100);
+  });
+});

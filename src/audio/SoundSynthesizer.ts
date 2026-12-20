@@ -47,6 +47,7 @@ const MAX_ATTACK_FRACTION = 0.5;
 /** Tail pad after envelope reaches MIN_EXP_GAIN before stopping a source node. */
 const STOP_TAIL_SECONDS = 0.01;
 const MAX_PAN = 1;
+const SEMITONES_PER_OCTAVE = 12;
 
 // Paul Kellet's -3 dB/octave pink-noise IIR filter coefficients (fixed DSP math).
 const PK_B0_POLE = 0.99886;
@@ -149,6 +150,40 @@ export function pinkNoise(length: number, seed: number): Float32Array {
   return out;
 }
 
+function transposeFrequency(baseHz: number, semitones: number): number {
+  const safeBase = Number.isFinite(baseHz) && baseHz > 0 ? baseHz : MIN_FREQUENCY;
+  const safeSemitones = Number.isFinite(semitones) ? semitones : 0;
+  const raw = safeBase * 2 ** (safeSemitones / SEMITONES_PER_OCTAVE);
+  if (!Number.isFinite(raw)) {
+    return safeSemitones >= 0 ? MAX_FREQUENCY : MIN_FREQUENCY;
+  }
+  return clamp(raw, MIN_FREQUENCY, MAX_FREQUENCY);
+}
+
+/**
+ * Deterministic pitch (Hz) for the `count`-th collected wind seed (1-based) on the
+ * configured pentatonic scale, wrapping one octave up for each full traversal of the
+ * scale and clamped to `[20, 20000]`. Non-positive or non-finite counts are treated as 1.
+ */
+export function chimeFrequency(
+  count: number,
+  _total: number,
+  settings: AudioConfig['chime'],
+): number {
+  const safeCount = Number.isFinite(count) && count >= 1 ? Math.floor(count) : 1;
+  const scale = settings.scaleSemitones;
+  const scaleLen = scale.length;
+  if (scaleLen === 0) {
+    return transposeFrequency(settings.baseFrequency, 0);
+  }
+  const zeroBased = safeCount - 1;
+  const step = zeroBased % scaleLen;
+  const octaves = Math.floor(zeroBased / scaleLen);
+  const stepSemitones = Number.isFinite(scale[step]) ? scale[step] : 0;
+  const totalSemitones = octaves * SEMITONES_PER_OCTAVE + stepSemitones;
+  return transposeFrequency(settings.baseFrequency, totalSemitones);
+}
+
 export class SoundSynthesizer {
   private ctx: AudioContext | null = null;
   private masterGain: GainNode | null = null;
@@ -159,6 +194,8 @@ export class SoundSynthesizer {
   private lastMasterTarget = -1;
   private lastWindQ = -1;
   private readonly sfxRng: SeededRandom;
+  /** When the last seed chime started: seeds collected together ring once, not in a pile-up. */
+  private lastChime = -Infinity;
 
   constructor(
     private readonly settings: AudioConfig,
@@ -439,6 +476,121 @@ export class SoundSynthesizer {
     }
   }
 
+  /**
+   * Wind-chime FM bell on the pentatonic scale rising with `count`, accompanied by two
+   * delayed shimmer partials and an extra bright top note when all seeds are collected.
+   */
+  playSeedChime(count: number, total: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.chime;
+    const now = ctx.currentTime;
+    if (now - this.lastChime < Math.max(s.minInterval, 0)) return;
+    this.lastChime = now;
+    const mainFreq = chimeFrequency(count, total, s);
+
+    this.playFmBell(ctx, this.masterGain, now, mainFreq, {
+      modulatorRatio: s.modulatorRatio,
+      modulatorIndex: s.modulatorIndex,
+      modulatorDecay: s.modulatorDecay,
+      attack: s.attack,
+      decay: s.decay,
+      gain: s.gain,
+    });
+
+    const shimmerCount = Math.min(
+      s.shimmerIntervals.length,
+      s.shimmerDelays.length,
+      s.shimmerGains.length,
+    );
+    for (let i = 0; i < shimmerCount; i++) {
+      const shimmerFreq = transposeFrequency(mainFreq, s.shimmerIntervals[i]);
+      const startTime = now + this.safeDelay(s.shimmerDelays[i]);
+      this.playFmBell(ctx, this.masterGain, startTime, shimmerFreq, {
+        modulatorRatio: s.modulatorRatio,
+        modulatorIndex: s.modulatorIndex,
+        modulatorDecay: s.shimmerModulatorDecay,
+        attack: s.attack,
+        decay: s.shimmerDecay,
+        gain: s.shimmerGains[i],
+      });
+    }
+
+    if (Number.isFinite(count) && Number.isFinite(total) && total > 0 && count >= total) {
+      const topFreq = transposeFrequency(mainFreq, s.completeTopSemitones);
+      const startTime = now + this.safeDelay(s.completeTopDelay);
+      this.playFmBell(ctx, this.masterGain, startTime, topFreq, {
+        modulatorRatio: s.modulatorRatio,
+        modulatorIndex: s.modulatorIndex,
+        modulatorDecay: s.modulatorDecay,
+        attack: s.attack,
+        decay: s.completeTopDecay,
+        gain: s.completeTopGain,
+      });
+    }
+  }
+
+  /** Ability-unlock fanfare: rising 4-note FM bell arpeggio over a soft bandpass swell. */
+  playUnlock(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.unlock;
+    const now = ctx.currentTime;
+    const stepTime = this.safeDelay(s.stepTime);
+
+    for (let i = 0; i < s.scaleIndices.length; i++) {
+      const scaleIdx = Number.isFinite(s.scaleIndices[i]) ? Math.floor(s.scaleIndices[i]) : 0;
+      const freq = chimeFrequency(scaleIdx + 1, 1, this.settings.chime);
+      this.playFmBell(ctx, this.masterGain, now + i * stepTime, freq, {
+        modulatorRatio: s.modulatorRatio,
+        modulatorIndex: s.modulatorIndex,
+        modulatorDecay: s.modulatorDecay,
+        attack: s.attack,
+        decay: s.decay,
+        gain: s.gain,
+      });
+    }
+
+    this.playNoiseSwell(ctx, this.masterGain, this.noiseBuffer, now, {
+      startFrequency: s.swellStartFreq,
+      endFrequency: s.swellEndFreq,
+      q: s.swellQ,
+      attack: s.swellAttack,
+      duration: s.swellDuration,
+      gain: s.swellGain,
+    });
+  }
+
+  /** Summit arrival: sustained FM bell chord with a gentle bandpass wind swell. */
+  playSummit(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.summit;
+    const now = ctx.currentTime;
+    const stagger = this.safeDelay(s.staggerTime);
+
+    for (let i = 0; i < s.chordSemitones.length; i++) {
+      const freq = transposeFrequency(s.baseFrequency, s.chordSemitones[i]);
+      this.playFmBell(ctx, this.masterGain, now + i * stagger, freq, {
+        modulatorRatio: s.modulatorRatio,
+        modulatorIndex: s.modulatorIndex,
+        modulatorDecay: s.modulatorDecay,
+        attack: s.attack,
+        decay: s.decay,
+        gain: s.gain,
+      });
+    }
+
+    this.playNoiseSwell(ctx, this.masterGain, this.noiseBuffer, now, {
+      startFrequency: s.swellStartFreq,
+      endFrequency: s.swellEndFreq,
+      q: s.swellQ,
+      attack: s.swellAttack,
+      duration: s.swellDuration,
+      gain: s.swellGain,
+    });
+  }
+
   /** Subscribe to gameplay events; returns a function that unsubscribes all listeners. */
   connect(bus: EventBus<GameEvents>): () => void {
     const offs = [
@@ -447,6 +599,9 @@ export class SoundSynthesizer {
       bus.on('player:land', (e) => this.playLand(e.speed)),
       // A dash into the ground lands too (it emits dash:impact instead of player:land).
       bus.on('dash:impact', (e) => this.playLand(e.speed)),
+      bus.on('seed:collect', (e) => this.playSeedChime(e.count, e.total)),
+      bus.on('ability:unlock', () => this.playUnlock()),
+      bus.on('run:finish', () => this.playSummit()),
     ];
     return () => {
       for (const off of offs) off();
@@ -526,6 +681,113 @@ export class SoundSynthesizer {
     param.exponentialRampToValueAtTime(targetPeak, now + atk);
     param.exponentialRampToValueAtTime(MIN_EXP_GAIN, now + dur);
     return now + dur + STOP_TAIL_SECONDS;
+  }
+
+  private playFmBell(
+    ctx: AudioContext,
+    masterGain: GainNode,
+    startTime: number,
+    frequency: number,
+    params: {
+      modulatorRatio: number;
+      modulatorIndex: number;
+      modulatorDecay: number;
+      attack: number;
+      decay: number;
+      gain: number;
+    },
+  ): void {
+    const peak = this.clampGain(params.gain);
+    if (peak <= MIN_EXP_GAIN) return;
+
+    const dur = this.safeDuration(params.decay);
+    const modDur = this.clampedSpan(params.modulatorDecay, dur);
+    const carrierFreq = this.clampFreq(ctx, frequency);
+    const ratio =
+      Number.isFinite(params.modulatorRatio) && params.modulatorRatio > 0
+        ? params.modulatorRatio
+        : 1;
+    const modFreq = this.clampFreq(ctx, carrierFreq * ratio);
+    const modIndex = Number.isFinite(params.modulatorIndex)
+      ? Math.max(0, params.modulatorIndex)
+      : 0;
+    const modDepth = Math.min(MAX_FREQUENCY, modIndex * modFreq);
+
+    const carrier = ctx.createOscillator();
+    carrier.type = 'sine';
+    carrier.frequency.setValueAtTime(carrierFreq, startTime);
+
+    const voiceGain = ctx.createGain();
+    const voiceStop = this.scheduleEnvelope(voiceGain.gain, startTime, peak, params.attack, dur);
+
+    carrier.connect(voiceGain);
+    voiceGain.connect(masterGain);
+    this.disconnectOnEnded(carrier, [carrier, voiceGain]);
+
+    if (modDepth > MIN_EXP_GAIN) {
+      const modulator = ctx.createOscillator();
+      modulator.type = 'sine';
+      modulator.frequency.setValueAtTime(modFreq, startTime);
+
+      const modGain = ctx.createGain();
+      modGain.gain.setValueAtTime(modDepth, startTime);
+      modGain.gain.exponentialRampToValueAtTime(MIN_EXP_GAIN, startTime + modDur);
+
+      const modStop = Math.min(voiceStop, startTime + modDur + STOP_TAIL_SECONDS);
+
+      modulator.connect(modGain);
+      modGain.connect(carrier.frequency);
+      this.disconnectOnEnded(modulator, [modulator, modGain]);
+
+      modulator.start(startTime);
+      modulator.stop(modStop);
+    }
+
+    carrier.start(startTime);
+    carrier.stop(voiceStop);
+  }
+
+  private playNoiseSwell(
+    ctx: AudioContext,
+    masterGain: GainNode,
+    noiseBuffer: AudioBuffer,
+    startTime: number,
+    params: {
+      startFrequency: number;
+      endFrequency: number;
+      q: number;
+      attack: number;
+      duration: number;
+      gain: number;
+    },
+  ): void {
+    const peak = this.clampGain(params.gain);
+    if (peak <= MIN_EXP_GAIN) return;
+
+    const dur = this.safeDuration(params.duration);
+    const noise = this.createNoiseSource(ctx, noiseBuffer);
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'bandpass';
+    filter.Q.setValueAtTime(this.clampQ(params.q), startTime);
+    filter.frequency.setValueAtTime(this.clampFreq(ctx, params.startFrequency), startTime);
+    filter.frequency.exponentialRampToValueAtTime(
+      this.clampFreq(ctx, params.endFrequency),
+      startTime + dur,
+    );
+
+    const swellGain = ctx.createGain();
+    const stopAt = this.scheduleEnvelope(swellGain.gain, startTime, peak, params.attack, dur);
+
+    noise.connect(filter);
+    filter.connect(swellGain);
+    swellGain.connect(masterGain);
+    this.disconnectOnEnded(noise, [noise, filter, swellGain]);
+    noise.start(startTime, this.nextNoiseOffset(noiseBuffer));
+    noise.stop(stopAt);
+  }
+
+  private safeDelay(seconds: number): number {
+    return Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
   }
 
   private safeDuration(seconds: number): number {

@@ -73,6 +73,8 @@ export interface PlayerContext {
   dashTimer: number;
   /** Air dashes left before touching ground or hooking a vine. */
   airDashesLeft: number;
+  /** Air dashes granted on top of dash.airDashes by unlocked abilities (double dash). */
+  extraAirDashes: number;
   /** Set by landFrom for PlayerEntity to report: the downward speed just before landing. */
   landing: { speed: number; fromDash: boolean } | null;
   /** Footing: 1 dry; lower when wet (WeatherSystem.grip) scales ground acceleration and braking. */

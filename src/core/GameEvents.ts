@@ -19,4 +19,10 @@ export interface GameEvents {
   'energy:refill': { amount: number; source: 'land' | 'thermal' };
   /** Landed; speed is the downward speed just before touching down. */
   'player:land': { speed: number };
+  /** A wind seed was collected; count is how many this climb has now, out of total. */
+  'seed:collect': { id: number; x: number; y: number; count: number; total: number };
+  /** Enough seeds for an ability (abilities.config unlocks); name is for display. */
+  'ability:unlock': { ability: string; name: string };
+  /** The climb reached the summit. */
+  'run:finish': { time: number; seeds: number; total: number };
 }
