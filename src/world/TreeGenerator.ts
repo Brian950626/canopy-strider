@@ -394,7 +394,7 @@ function layCrossbars(
     const left = Math.max(t.crossbarReach, 0) * rng.range(CROSSBAR_REACH_SPREAD[0], CROSSBAR_REACH_SPREAD[1]);
     const right = Math.max(t.crossbarReach, 0) * rng.range(CROSSBAR_REACH_SPREAD[0], CROSSBAR_REACH_SPREAD[1]);
     if (altitude === null || altitude < lo || altitude > hi) return;
-    out.push({ ...shapeCrossbar(t, profile, groundY, altitude, left, right), kind: 'crossbar', side: 1, altitude });
+    out.push({ ...shapeCrossbar(t, profile.at(altitude), groundY, altitude, left, right), kind: 'crossbar', side: 1, altitude });
   };
   for (const g of gaps) {
     if (approach > 0) lay(cutsInto(g.from - approach) ? null : g.from - approach);
@@ -416,9 +416,37 @@ function layCrossbars(
   return out;
 }
 
+/**
+ * A crossbar laid on an existing tree at `altitude` (the trunk there is `at`), reaching `reach`
+ * px past both trunk edges, with branch id `id` and anchor ids from `firstAnchorId` (endless
+ * mode bridges each chunk seam with one). Returns the branch and its four anchors.
+ */
+export function crossbarAt(
+  t: TerrainConfig,
+  at: { x: number; halfWidth: number },
+  groundY: number,
+  altitude: number,
+  reach: number,
+  id: number,
+  firstAnchorId: number,
+): { branch: Branch; anchors: Anchor[] } {
+  const shape = shapeCrossbar(t, at, groundY, altitude, Math.max(reach, 0), Math.max(reach, 0));
+  const anchors = shape.anchorPoints.map(([kind, p], i): Anchor => ({ id: firstAnchorId + i, branchId: id, kind, x: p.x, y: p.y }));
+  const branch: Branch = {
+    id,
+    kind: 'crossbar',
+    side: 1,
+    altitude,
+    length: shape.length,
+    points: shape.points,
+    widths: shape.widths,
+    anchorIds: anchors.map((a) => a.id),
+  };
+  return { branch, anchors };
+}
+
 /** One long, slightly arched limb across the trunk front, `left` and `right` px past its edges. */
-function shapeCrossbar(t: TerrainConfig, profile: TrunkProfile, groundY: number, altitude: number, left: number, right: number): BranchShape {
-  const at = profile.at(altitude);
+function shapeCrossbar(t: TerrainConfig, at: { x: number; halfWidth: number }, groundY: number, altitude: number, left: number, right: number): BranchShape {
   const x0 = at.x - at.halfWidth - left;
   const x1 = at.x + at.halfWidth + right;
   const thickness = Math.max(t.crossbarThickness, 1);

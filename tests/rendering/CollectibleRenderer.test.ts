@@ -1,3 +1,4 @@
+import type { Graphics } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import { createConfig } from '../../src/config';
 import { CollectibleRenderer } from '../../src/rendering/CollectibleRenderer';
@@ -32,5 +33,26 @@ describe('CollectibleRenderer bursts', () => {
     view.burst(0, 0);
     view.reset();
     expect(view.sparks).toHaveLength(0);
+  });
+});
+
+describe('CollectibleRenderer without a summit (endless mode)', () => {
+  it('draws the seeds and no summit beacon when there is no summit', () => {
+    const { view } = make();
+    const spot = { id: 1, x: 40, y: -300, altitude: 300, kind: 'perch' as const, branchId: 0 };
+    view.render([spot], () => false, null, 0.5);
+    const beacon = view.view.getChildByLabel('summit-beacon') as Graphics;
+    expect(beacon.bounds.width).toBe(0);
+    view.render([spot], () => false, { x: 0, y: -900 }, 0.5);
+    expect(beacon.bounds.width).toBeGreaterThan(0);
+  });
+});
+
+describe('CollectibleRenderer sparks without a summit', () => {
+  it('still draws a pickup burst when there is no summit beacon', () => {
+    const { view } = make();
+    view.burst(10, -20);
+    view.render([], () => false, null, 0.1);
+    expect((view.view.getChildByLabel('seed-bursts') as Graphics | null)?.bounds.width ?? view.view.getLocalBounds().width).toBeGreaterThan(0);
   });
 });

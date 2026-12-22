@@ -158,6 +158,25 @@ export class SpecialAnchors {
     this.reset();
   }
 
+  /**
+   * Endless chunks loaded or recycled: the special spots and anchors now in play. An anchor that
+   * stays keeps its live state (a cracking twig, a charged rod); new ones start fresh; the vine
+   * in hand is kept (its chunk is never the one recycled). The player gets the list next update.
+   */
+  sync(spots: readonly SpecialSpot[], anchors: readonly AnchorPoint[]): void {
+    const before = new Map(this.byAnchor);
+    this.anchors = anchors;
+    this.states = spots.map((spot) => {
+      const prev = before.get(spot.anchorId);
+      return prev && prev.spot.kind === spot.kind
+        ? { spot, phase: prev.phase, timer: prev.timer, charge: prev.charge, escaped: prev.escaped }
+        : { spot, phase: 'ready', timer: 0, charge: 0, escaped: false };
+    });
+    this.byAnchor.clear();
+    for (const s of this.states) this.byAnchor.set(s.spot.anchorId, s);
+    this.rebuildHookable();
+  }
+
   /** Every special anchor and its live state (for the renderer and the DevPanel). */
   get spots(): readonly SpecialState[] {
     return this.states;

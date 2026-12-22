@@ -148,13 +148,26 @@ function offTip(tree: TreeData, branch: Branch, s: AbilitiesConfig['seeds'], rng
 }
 
 export class SeedField {
+  /** Every seed collected this climb, also ones whose chunk was recycled since (endless). */
   private readonly taken = new Set<number>();
+  private list: readonly SeedSpot[];
 
   /** `settings` is read live, so DevPanel edits of pickupRadius apply at once. */
   constructor(
-    readonly spots: readonly SeedSpot[],
+    spots: readonly SeedSpot[],
     private readonly settings: { pickupRadius: number },
-  ) {}
+  ) {
+    this.list = spots;
+  }
+
+  get spots(): readonly SeedSpot[] {
+    return this.list;
+  }
+
+  /** Swap the seeds in play (endless chunks loaded or recycled), keeping every one collected. */
+  setSpots(spots: readonly SeedSpot[]): void {
+    this.list = spots;
+  }
 
   /** The player's box swept from its previous to its current centre (no tunnelling). */
   static sweep(prev: Vec2, pos: Vec2, width: number, height: number): Box {

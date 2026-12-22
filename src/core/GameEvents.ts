@@ -39,6 +39,8 @@ export interface GameEvents {
   'ability:unlock': { ability: string; name: string };
   /** The climb reached the summit. */
   'run:finish': { time: number; seeds: number; total: number };
+  /** Endless mode: the climber fell into the clouds; `altitude` is the best reached. */
+  'run:fall': { time: number; seeds: number; altitude: number };
   /** Lightning at strike x hit the player at height y: thrown toward dir, energyLost drained. */
   'lightning:hit': { x: number; y: number; dir: -1 | 1; energyLost: number };
   /** A branch (coverId, top at y) over the player took the strike at x. */

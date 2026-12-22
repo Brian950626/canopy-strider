@@ -125,3 +125,13 @@ describe('CollisionSystem.ceiling (cover overhead)', () => {
     expect(stacked.ceiling(150, 100, 50)).toBeNull(); // below the swamp: no cover from the ground
   });
 });
+
+describe('CollisionSystem without solid ground (endless mode, swamp recycled)', () => {
+  it('lets a fall pass the swamp line and has no ground surface', () => {
+    const world = new CollisionSystem(tree, { halfWidth: 1000 }, false);
+    expect(world.landing({ x: 900, y: -10 }, { x: 900, y: 40 })).toBeNull();
+    expect(world.surfaceY(GROUND_ID, 0)).toBeNull();
+    world.rebuild(tree, { halfWidth: 1000 }, true);
+    expect(world.landing({ x: 900, y: -10 }, { x: 900, y: 40 })?.id).toBe(GROUND_ID);
+  });
+});

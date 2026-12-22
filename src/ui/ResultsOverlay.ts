@@ -8,6 +8,10 @@ import type { RenderConfig } from '../config';
 import { formatTime } from '../rendering/ProgressHud';
 
 export interface RunResult {
+  /** Classic: reached the summit (the default). Endless: fell into the clouds. */
+  mode?: 'classic' | 'endless';
+  /** Endless: the highest altitude reached. */
+  altitude?: number;
   time: number;
   seeds: number;
   total: number;
@@ -22,11 +26,13 @@ export interface RunResult {
 }
 
 export interface ResultsView {
+  title: string;
   rows: [label: string, value: string][];
   badges: string[];
 }
 
 export function summarizeRun(r: RunResult): ResultsView {
+  if (r.mode === 'endless') return summarizeEndless(r);
   const rows: [string, string][] = [
     ['用時', formatTime(r.time)],
     ['風之種子', `${r.seeds} / ${r.total}`],
@@ -44,7 +50,22 @@ export function summarizeRun(r: RunResult): ResultsView {
     rows.push(['本棵樹最佳', formatTime(newBest ? r.time : r.best)]);
     if (newBest) badges.push('新紀錄');
   }
-  return { rows, badges };
+  return { title: '抵達樹冠之巔', rows, badges };
+}
+
+/** An endless run: no summit and no seed total; how high it got before the clouds. */
+function summarizeEndless(r: RunResult): ResultsView {
+  const rows: [string, string][] = [
+    ['最高海拔', String(Math.round(r.altitude ?? 0))],
+    ['用時', formatTime(r.time)],
+    ['風之種子', String(r.seeds)],
+    ['解鎖能力', r.abilities.length > 0 ? r.abilities.join('、') : '—'],
+  ];
+  if (r.flow) {
+    rows.push(['風流分數', String(Math.round(r.flow.total))]);
+    rows.push(['最長連段', r.flow.bestLinks > 0 ? `${r.flow.bestLinks} 連（${Math.round(r.flow.longestScore)} 分）` : '—']);
+  }
+  return { title: '墜入雲海', rows, badges: r.assisted ? ['除錯輔助'] : [] };
 }
 
 export class ResultsOverlay {
@@ -55,9 +76,11 @@ export class ResultsOverlay {
     private readonly style: RenderConfig['results'],
     private readonly onReplay: () => void,
     private readonly onNewTree: () => void,
+    /** Switch between the classic climb and endless mode (E). */
+    private readonly onSwitchMode: () => void = () => {},
   ) {
     this.root.setAttribute('role', 'dialog');
-    this.root.setAttribute('aria-label', '抵達樹冠之巔');
+    this.root.setAttribute('aria-label', '結算');
     this.root.style.display = 'none';
     this.root.appendChild(this.panel);
     document.body.appendChild(this.root);
@@ -81,7 +104,7 @@ export class ResultsOverlay {
     this.panel.replaceChildren();
 
     const title = document.createElement('h2');
-    title.textContent = '抵達樹冠之巔';
+    title.textContent = view.title;
     Object.assign(title.style, { margin: '0 0 6px', fontSize: `${s.titleSize}px`, color: s.accent, fontWeight: '600' });
     this.panel.appendChild(title);
 
@@ -107,7 +130,8 @@ export class ResultsOverlay {
 
     const buttons = document.createElement('div');
     Object.assign(buttons.style, { display: 'flex', gap: '12px' });
-    buttons.append(this.button('再爬一次 (R)', true, this.onReplay), this.button('換一棵樹 (N)', false, this.onNewTree));
+    const other = result.mode === 'endless' ? '經典模式 (E)' : '無盡模式 (E)';
+    buttons.append(this.button('再爬一次 (R)', true, this.onReplay), this.button('換一棵樹 (N)', false, this.onNewTree), this.button(other, false, this.onSwitchMode));
     this.panel.appendChild(buttons);
 
     // display, not the hidden attribute: an inline display would override [hidden] and

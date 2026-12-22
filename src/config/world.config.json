@@ -274,5 +274,19 @@
     "rodAttractRadius": 220,
     "rodAttractHeight": 320,
     "rodDischargeEnergy": 100
+  },
+  "endless": {
+    "cycleFrom": 3200,
+    "cycleTop": 9500,
+    "topMargin": 60,
+    "gapMinAbove": 700,
+    "gapsPerChunk": 1,
+    "seamBlend": 900,
+    "seamBarStep": 300,
+    "seamBarReach": 400,
+    "loadAhead": 3000,
+    "keepBelow": 2500,
+    "floorDepth": 300,
+    "seedsPerChunk": 8
   }
 }

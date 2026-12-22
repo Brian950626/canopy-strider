@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createConfig, type ArchetypeId } from '../../src/config';
 import { parseHex } from '../../src/core/Color';
 import { anchorSize, TreeRenderer, tintPalette, type TreePalette } from '../../src/rendering/TreeRenderer';
+import { generateChunk } from '../../src/world/EndlessWorld';
 import { BiomeManager } from '../../src/world/BiomeManager';
 import { generateTree } from '../../src/world/TreeGenerator';
 
@@ -86,6 +87,33 @@ describe('anchor size', () => {
     far.draw(tree, paletteAt, config.world.ground);
     const width = (r: TreeRenderer) => (r.view.getChildByLabel('anchors') as Graphics).bounds.width;
     expect(width(far)).toBeGreaterThan(width(near) + 50);
+  });
+});
+
+describe('TreeRenderer endless chunks', () => {
+  it('draws the twigs out to tip anchors whose ids are not array indices (a stacked chunk)', () => {
+    const config = createConfig();
+    config.world.archetype = 'banyan'; // chunk 1 is then a spiral fir, whose tip anchors sit past its tips
+    const first = generateChunk(config.world, 0, null);
+    const second = generateChunk(config.world, 1, first); // ids offset by CHUNK_ID_STRIDE
+    expect(second.archetype).toBe('spiralFir');
+    const biomes = new BiomeManager(config.biomes);
+    const renderer = new TreeRenderer(config.render);
+    renderer.draw(second, (altitude) => biomes.sample(altitude).palette, config.world.ground, { ground: false });
+    const twigs = renderer.view.getChildByLabel('twigs') as Graphics;
+    expect(twigs.bounds.width).toBeGreaterThan(0);
+  });
+
+  it('leaves the swamp out of a chunk drawn without ground', () => {
+    const config = createConfig();
+    const tree = generateTree(config.world);
+    const biomes = new BiomeManager(config.biomes);
+    const paletteAt = (altitude: number) => biomes.sample(altitude).palette;
+    const renderer = new TreeRenderer(config.render);
+    renderer.draw(tree, paletteAt, config.world.ground, { ground: false });
+    expect((renderer.view.getChildByLabel('ground') as Graphics).bounds.width).toBe(0);
+    renderer.draw(tree, paletteAt, config.world.ground);
+    expect((renderer.view.getChildByLabel('ground') as Graphics).bounds.width).toBeGreaterThan(0);
   });
 });
 

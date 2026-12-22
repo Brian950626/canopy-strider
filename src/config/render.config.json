@@ -371,5 +371,19 @@
     "shake": 6,
     "shakeDecay": 6,
     "totalAlpha": 0.7
+  },
+  "cloudSea": {
+    "color": "#e8eef7",
+    "alpha": 0.94,
+    "crestColor": "#ffffff",
+    "crestAlpha": 0.75,
+    "crestWidth": 6,
+    "waveHeight": 26,
+    "waveLength": 520,
+    "waveSpeed": 40,
+    "step": 24,
+    "puffRadius": 70,
+    "puffSpacing": 180,
+    "puffAlpha": 0.55
   }
 }

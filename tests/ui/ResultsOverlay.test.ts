@@ -45,3 +45,27 @@ describe('summarizeRun flow combo', () => {
     expect(view.rows).toContainEqual(['最長連段', '—']);
   });
 });
+
+describe('summarizeRun endless', () => {
+  it('titles a fall into the clouds and lists the height reached, with no seed total', () => {
+    const view = summarizeRun({
+      mode: 'endless',
+      altitude: 23456.7,
+      time: 300,
+      seeds: 14,
+      total: 0,
+      abilities: ['二段衝刺'],
+      best: null,
+      flow: { total: 900, bestLinks: 5, longestScore: 300 },
+    });
+    expect(view.title).toBe('墜入雲海');
+    expect(view.rows).toContainEqual(['最高海拔', '23457']);
+    expect(view.rows).toContainEqual(['風之種子', '14']);
+    expect(view.rows).toContainEqual(['風流分數', '900']);
+    expect(view.badges).toEqual([]);
+  });
+
+  it('keeps the summit title for a classic climb', () => {
+    expect(summarizeRun({ time: 90, seeds: 3, total: 12, abilities: [], best: null }).title).toBe('抵達樹冠之巔');
+  });
+});

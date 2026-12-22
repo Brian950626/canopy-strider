@@ -68,7 +68,8 @@ export class CollectibleRenderer {
     for (let i = this.sparks.length - 1; i >= 0; i--) if (this.sparks[i]!.age >= s.burstTime) this.sparks.splice(i, 1);
   }
 
-  render(seeds: readonly SeedSpot[], isCollected: (id: number) => boolean, summit: { x: number; y: number }, time: number): void {
+  /** `summit` is null in endless mode: no beacon to climb to. */
+  render(seeds: readonly SeedSpot[], isCollected: (id: number) => boolean, summit: { x: number; y: number } | null, time: number): void {
     const s = this.style;
     const color = parseHex(s.color);
     const core = parseHex(s.coreColor);
@@ -96,11 +97,13 @@ export class CollectibleRenderer {
     const pulse = 1 + Math.sin(time * b.pulseSpeed * Math.PI * 2) * b.pulseAmount;
     const glow = parseHex(b.color);
     const beam = this.beacon.clear();
-    beam.poly([summit.x - b.width * 0.25, summit.y, summit.x + b.width * 0.25, summit.y, summit.x + b.width / 2, summit.y - b.height, summit.x - b.width / 2, summit.y - b.height]).fill({
-      color: glow,
-      alpha: b.alpha,
-    });
-    beam.circle(summit.x, summit.y, b.ringRadius * pulse).stroke({ width: b.ringWidth, color: glow, alpha: b.ringAlpha });
+    if (summit) {
+      beam.poly([summit.x - b.width * 0.25, summit.y, summit.x + b.width * 0.25, summit.y, summit.x + b.width / 2, summit.y - b.height, summit.x - b.width / 2, summit.y - b.height]).fill({
+        color: glow,
+        alpha: b.alpha,
+      });
+      beam.circle(summit.x, summit.y, b.ringRadius * pulse).stroke({ width: b.ringWidth, color: glow, alpha: b.ringAlpha });
+    }
 
     const sp = this.burstLayer.clear();
     for (const p of this.sparks) {

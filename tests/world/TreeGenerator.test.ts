@@ -5,6 +5,7 @@ import { PlayerEntity } from '../../src/entities/player/PlayerEntity';
 import { CollisionSystem } from '../../src/physics/CollisionSystem';
 import { WindField } from '../../src/physics/WindField';
 import { archetypeOf, generateTree, nextArchetype, trunkAt, type TreeData } from '../../src/world/TreeGenerator';
+import { climbRoute } from '../helpers/climbRoute';
 
 const ARCHETYPES = Object.keys(createConfig().world.archetypes) as ArchetypeId[];
 
@@ -16,58 +17,6 @@ function worldConfig(mutate?: (cfg: WorldConfig) => void, archetype?: ArchetypeI
 }
 
 const altitudeOf = (tree: TreeData, y: number) => tree.groundY - y;
-/** The route test only counts anchors this much closer than the grapple's full range. */
-const ROUTE_MARGIN = 60;
-
-/**
- * How high a climber gets, conservatively: grapple only within maxRange minus a margin, from
- * where it hangs reeled all the way in (swing.minLength under an anchor) or stands on the
- * branch of an anchor it reached (swung up onto it), body centre half a height over the top.
- * With `glide`, it may also glide into a gap updraft it is beside, ride it to the top of its
- * unfaded part, and from there glide down onto any branch in reach below (it rose up through
- * them: tops are one-way). Returns the highest anchor reached and the top anchor's altitude.
- */
-function climbRoute(tree: TreeData, glide: boolean): { highest: number; top: number; reach: number } {
-  const { grapple, player, swing, wind } = createConfig().physics;
-  const reach = grapple.maxRange - ROUTE_MARGIN;
-  const alt = (a: { y: number }) => altitudeOf(tree, a.y);
-  const top = Math.max(...tree.anchors.map(alt));
-  // From the swamp, walk under any anchor low enough to hook.
-  const reached = new Set(tree.anchors.filter((a) => alt(a) - player.height / 2 <= reach).map((a) => a.id));
-  const queue = [...reached];
-  const ridden = new Set<number>();
-  const landed = new Set<number>();
-  const standOn = (branchId: number) => {
-    if (landed.has(branchId)) return;
-    landed.add(branchId);
-    for (const p of tree.branches[branchId]!.points) hookFrom({ x: p.x, y: p.y - player.height / 2 });
-  };
-  const hookFrom = (from: { x: number; y: number }) => {
-    for (const b of tree.anchors) {
-      if (reached.has(b.id) || b.y >= from.y || Math.hypot(b.x - from.x, b.y - from.y) > reach) continue;
-      reached.add(b.id);
-      queue.push(b.id);
-    }
-    if (!glide) return;
-    tree.terrain.updrafts.forEach((u, i) => {
-      const fade = wind.thermalEdgeFade * u.height;
-      const a = altitudeOf(tree, from.y);
-      if (ridden.has(i) || u.strength <= 0 || Math.abs(from.x - u.x) > reach || a < u.baseAltitude + fade || a > u.baseAltitude + u.height - fade) return;
-      ridden.add(i);
-      const top = { x: u.x, y: tree.groundY - (u.baseAltitude + u.height - fade) };
-      hookFrom(top);
-      for (const b of tree.branches) {
-        if (b.points.some((q) => q.y > top.y && Math.hypot(q.x - top.x, q.y - top.y) <= reach)) standOn(b.id);
-      }
-    });
-  };
-  while (queue.length > 0) {
-    const a = tree.anchors[queue.pop()!]!;
-    hookFrom({ x: a.x, y: a.y + swing.minLength });
-    for (const p of tree.branches[a.branchId]!.points) hookFrom({ x: p.x, y: p.y - player.height / 2 });
-  }
-  return { highest: Math.max(...[...reached].map((id) => alt(tree.anchors[id]!))), top, reach };
-}
 const mean = (xs: number[]) => xs.reduce((s, x) => s + x, 0) / Math.max(xs.length, 1);
 
 describe('archetypes', () => {

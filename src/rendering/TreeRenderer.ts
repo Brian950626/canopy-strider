@@ -111,8 +111,11 @@ export class TreeRenderer {
     if (this.drawn) this.drawAnchors(this.drawn.tree, this.drawn.paletteAt);
   }
 
-  /** Draw the tree; every part is coloured by the biome palette at its own altitude. */
-  draw(tree: TreeData, paletteAt: PaletteAt, ground: GroundConfig): void {
+  /**
+   * Draw the tree; every part is coloured by the biome palette at its own altitude. An endless
+   * chunk above the first is drawn with `{ ground: false }`: the swamp belongs to chunk 0.
+   */
+  draw(tree: TreeData, paletteAt: PaletteAt, ground: GroundConfig, options: { ground?: boolean } = {}): void {
     const tint = parseHex(this.style.treeDecor.barkTintColor);
     const bark: PaletteAt = (altitude) => tintPalette(paletteAt(altitude), tint, tree.decor.barkTint);
     this.drawCanopy(tree, paletteAt);
@@ -121,7 +124,8 @@ export class TreeRenderer {
     this.drawRoots(tree, bark);
     this.drawTrunk(tree.trunk, bark);
     this.drawHollows(tree);
-    this.drawGround(tree, paletteAt(0), ground);
+    if (options.ground === false) this.groundLayer.clear();
+    else this.drawGround(tree, paletteAt(0), ground);
     this.drawn = { tree, paletteAt };
     this.drawAnchors(tree, paletteAt);
   }
@@ -161,10 +165,12 @@ export class TreeRenderer {
   private drawTwigs(tree: TreeData, paletteAt: PaletteAt): void {
     const g = this.twigLayer;
     g.clear();
+    // By id, not index: an endless chunk's ids start at its chunk's id range.
+    const anchors = new Map(tree.anchors.map((a) => [a.id, a]));
     for (const b of tree.branches) {
       if (b.kind === 'crossbar') continue; // both its ends are tips, and neither reaches past the bar
       const end = b.points[b.points.length - 1];
-      const tip = b.anchorIds.map((id) => tree.anchors[id]).find((a) => a?.kind === 'tip');
+      const tip = b.anchorIds.map((id) => anchors.get(id)).find((a) => a?.kind === 'tip');
       if (!end || !tip || Math.hypot(tip.x - end.x, tip.y - end.y) < 1) continue;
       g.moveTo(end.x, end.y).lineTo(tip.x, tip.y).stroke({ width: this.style.treeDecor.twigWidth, color: paletteAt(b.altitude).branch, cap: 'round' });
     }

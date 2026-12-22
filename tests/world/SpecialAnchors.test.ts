@@ -500,3 +500,32 @@ describe('SpecialAnchors with the real player', () => {
     expect(spring.player.state).toBe('airborne');
   });
 });
+
+describe('SpecialAnchors.sync (endless chunks streaming in and out)', () => {
+  it('keeps the live state of anchors still there, adds new ones fresh and drops recycled ones', () => {
+    const r = rig();
+    r.player.hook(r.anchors[3]!);
+    r.step(); // twig 3 cracking
+    r.specials.chargeRods(); // rod 2 charged
+    const extra: AnchorPoint = { id: 100005, x: 0, y: -9800 };
+    const spots = r.specials.spots.map((s) => s.spot).filter((s) => s.anchorId !== 1); // spring 1 recycled
+    spots.push({ anchorId: 100005, branchId: 100000, kind: 'spring', x: 0, y: -9800 });
+    r.specials.sync(spots, [...r.anchors.filter((a) => a.id !== 1), extra]);
+    expect(r.specials.stateOf(3)?.phase).toBe('cracking');
+    expect(r.specials.stateOf(2)?.charge).toBe(1);
+    expect(r.specials.stateOf(1)).toBeUndefined();
+    expect(r.specials.stateOf(100005)?.phase).toBe('ready');
+    expect(r.specials.hookable.map((a) => a.id).sort((p, q) => p - q)).toEqual([0, 2, 3, 100005]);
+    r.step(); // no phantom hook from the sync; the player is handed the new list
+    expect(r.types().filter((x) => x === 'special:hook')).toHaveLength(1);
+    expect(r.player.anchors.map((a) => a.id)).toContain(100005);
+  });
+
+  it('keeps a broken twig out of the hookable list across a sync', () => {
+    const r = rig();
+    r.player.hook(r.anchors[3]!);
+    r.hang(r.settings.deadwoodBreakTime);
+    r.specials.sync(r.specials.spots.map((s) => s.spot), r.anchors);
+    expect(r.specials.hookable.map((a) => a.id)).not.toContain(3);
+  });
+});

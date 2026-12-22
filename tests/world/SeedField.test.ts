@@ -246,3 +246,19 @@ describe('SeedField', () => {
     expect(field.remaining).toHaveLength(2);
   });
 });
+
+describe('SeedField.setSpots (endless chunks streaming in and out)', () => {
+  it('swaps the spots in place, keeping what was collected, even seeds no longer in the list', () => {
+    const a = { id: 1, x: 0, y: 0, altitude: 0, kind: 'perch' as const, branchId: 0 };
+    const b = { id: 100001, x: 500, y: -500, altitude: 500, kind: 'perch' as const, branchId: 100000 };
+    const field = new SeedField([a], { pickupRadius: 10 });
+    expect(field.take(1)).toBe(true);
+    field.setSpots([b]); // a's chunk was recycled, b's loaded
+    expect(field.collected).toBe(1);
+    expect(field.isCollected(1)).toBe(true);
+    expect(field.spots).toEqual([b]);
+    expect(field.remaining).toEqual([b]);
+    expect(field.collect({ left: 495, right: 505, top: -505, bottom: -495 })).toEqual([b]);
+    expect(field.collected).toBe(2);
+  });
+});

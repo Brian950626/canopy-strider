@@ -27,7 +27,8 @@ import { HUD_BANDS, ProgressHud, formatTime, hudBandAltitude } from './rendering
 import { ResultsOverlay } from './ui/ResultsOverlay';
 import { WeatherRenderer } from './rendering/WeatherRenderer';
 import { PlayerRenderer } from './rendering/PlayerRenderer';
-import { TreeRenderer } from './rendering/TreeRenderer';
+import { TreeStack } from './rendering/TreeStack';
+import { CloudSeaRenderer } from './rendering/CloudSeaRenderer';
 import { WindRenderer } from './rendering/WindRenderer';
 import { BiomeManager } from './world/BiomeManager';
 import { RunProgress } from './world/RunProgress';
@@ -39,6 +40,8 @@ import { FlowCombo } from './world/FlowCombo';
 import { SpecialAnchors, placeSpecials, type SpecialState } from './world/SpecialAnchors';
 import { SpecialAnchorRenderer } from './rendering/SpecialAnchorRenderer';
 import { ComboHud } from './rendering/ComboHud';
+import { EndlessStream, classicAltitude } from './world/EndlessWorld';
+import { EndlessBiomes } from './world/EndlessBiomes';
 
 /** Exponential smoothing for the FPS readout only. */
 const FPS_SMOOTHING = 0.1;
@@ -51,6 +54,10 @@ const PARTICLE_SEED_SALT = 0x9a27;
 const WORLD_SEED_RANGE = 100000;
 /** DevPanel 'Go: summit' places the climber this far above a raised finish line. */
 const GO_SUMMIT_MARGIN = 10;
+/** DevPanel preview in endless mode: stream updates allowed to load the chunks at the altitude. */
+const PREVIEW_STREAM_STEPS = 64;
+/** Endless mode: the camera may look this far below the cloud floor. */
+const CLOUD_VIEW_MARGIN = 600;
 /** Any of these pressed starts the climb clock. */
 const ACTIONS = ['left', 'right', 'up', 'down', 'jump', 'grapple', 'dash'] as const;
 
@@ -71,31 +78,46 @@ async function bootstrap(): Promise<void> {
 
   const world = new Container({ label: 'world' });
   app.stage.addChild(world);
-  const treeRenderer = new TreeRenderer(config.render);
+  const treeStack = new TreeStack(config.render);
   const playerRenderer = new PlayerRenderer(config.render, config.physics);
   const windRenderer = new WindRenderer(config.render.wind);
   // Back to front: sky and parallax (screen), the world, then weather veil and HUD (screen).
   const biomes = new BiomeManager(config.biomes);
-  const paletteAt = (altitude: number) => biomes.sample(altitude).palette;
+  // Classic: one tree to the summit. Endless (?mode=endless, or E on the results screen): the tree
+  // streams in chunks for ever, biomes and weather cycling, until a fall into the clouds.
+  let mode: 'classic' | 'endless' = new URLSearchParams(window.location.search).get('mode') === 'endless' ? 'endless' : 'classic';
+  const endlessBiomes = new EndlessBiomes(biomes, config.world.endless);
+  const sampleBiome = (altitude: number) => (mode === 'endless' ? endlessBiomes.sample(altitude) : biomes.sample(altitude));
+  const paletteAt = (altitude: number) => sampleBiome(altitude).palette;
+  /** The classic altitude weather and wind sound follow (endless cycles them). */
+  const weatherAltitude = (altitude: number) => (mode === 'endless' ? classicAltitude(altitude, config.world.endless) : altitude);
   const parallax = new ParallaxBackground(config.render, config.world.seed);
   const weatherView = new WeatherRenderer(config.render.weatherView, config.weather);
   app.stage.addChildAt(parallax.view, 0);
   app.stage.addChild(weatherView.screenView);
   // The gaps' rising wisps sit over the tree (a column may rise up the trunk face) and under the player.
   const updraftView = new UpdraftRenderer(config.render.updraftView);
-  world.addChild(treeRenderer.view, updraftView.view, weatherView.worldView, windRenderer.view, parallax.particleView, playerRenderer.view);
+  const cloudSea = new CloudSeaRenderer(config.render.cloudSea);
+  world.addChild(treeStack.view, updraftView.view, weatherView.worldView, windRenderer.view, parallax.particleView, cloudSea.view, playerRenderer.view);
 
-  let tree: TreeData = generateTree(config.world);
+  const newStream = () => new EndlessStream(config.world, config.abilities.seeds, config.world.specialAnchors, config.weather.storm);
+  let stream: EndlessStream | null = mode === 'endless' ? newStream() : null;
+  let tree: TreeData = stream ? stream.world : generateTree(config.world);
+  /** The chunks to draw: endless chunks, or the classic tree as chunk 0. */
+  const stackedChunks = () => (stream ? stream.chunks : [{ index: 0, tree }]);
+  /** Camera range: the whole classic tree, or the kept chunks and a glimpse of the clouds below. */
+  const worldBounds = () => ({ min: stream && !stream.hasSwamp ? Math.max(stream.floor - CLOUD_VIEW_MARGIN, 0) : 0, max: tree.height });
   const windLayout = (): WindLayout => ({
     groundY: tree.groundY,
     topAltitude: tree.height,
+    minAltitude: stream ? stream.floor : 0, // endless: nothing kept under the cloud floor
     trunkX: (altitude) => trunkAt(tree, altitude).x,
     updrafts: tree.terrain.updrafts, // the open gaps' steady columns
   });
   const windSeed = () => config.world.seed ^ WIND_SEED_SALT;
   const wind = new WindField(config.physics.wind, windSeed(), windLayout());
   const collision = new CollisionSystem(tree, config.world.ground);
-  const camera = new Camera(config.world.camera, { min: 0, max: tree.height }, config.world.camera.startAltitude);
+  const camera = new Camera(config.world.camera, worldBounds(), config.world.camera.startAltitude);
   const input = new InputManager(config.physics.input);
   input.attach(window, app.canvas);
 
@@ -188,7 +210,8 @@ async function bootstrap(): Promise<void> {
   comboHud.connect(events);
   app.stage.addChild(comboHud.view);
   let summit = 0;
-  let summitPoint = { x: 0, y: 0 };
+  /** Where the summit beacon stands; null in endless mode (no summit). */
+  let summitPoint: { x: number; y: number } | null = { x: 0, y: 0 };
   let seedField = new SeedField([], config.abilities.seeds);
   let bandColors: number[] = [];
   const run = new RunProgress(config.abilities.unlocks, 0);
@@ -196,31 +219,65 @@ async function bootstrap(): Promise<void> {
   const bestTimes = new Map<string, number>();
   const treeKey = () => `${tree.archetype}:${tree.seed}`;
   const placeClimb = () => {
-    summit = summitAltitude(tree, config.world.summit);
-    let top = tree.branches[0];
-    for (const b of tree.branches) if (!top || b.altitude > top.altitude) top = b;
-    if (top) {
-      const mid = Math.floor(top.points.length / 2);
-      const onBranch = top.points[mid]!.y - top.widths[mid]! / 2 - config.render.summitBeacon.ringRadius;
-      // On the top branch, or up at the finish line when summit.offset raises it above.
-      summitPoint = { x: top.points[mid]!.x, y: Math.min(onBranch, tree.groundY - summit) };
+    if (stream) {
+      // Endless: no summit; the stream places each chunk's seeds and special anchors.
+      summit = Infinity;
+      summitPoint = null;
+      seedField = new SeedField(stream.seeds, config.abilities.seeds);
+    } else {
+      summit = summitAltitude(tree, config.world.summit);
+      let top = tree.branches[0];
+      for (const b of tree.branches) if (!top || b.altitude > top.altitude) top = b;
+      if (top) {
+        const mid = Math.floor(top.points.length / 2);
+        const onBranch = top.points[mid]!.y - top.widths[mid]! / 2 - config.render.summitBeacon.ringRadius;
+        // On the top branch, or up at the finish line when summit.offset raises it above.
+        summitPoint = { x: top.points[mid]!.x, y: Math.min(onBranch, tree.groundY - summit) };
+      }
+      seedField = new SeedField(placeSeeds(tree, config.abilities.seeds, summit, config.world.seed, config.world.ground.halfWidth), config.abilities.seeds);
     }
-    seedField = new SeedField(placeSeeds(tree, config.abilities.seeds, summit, config.world.seed, config.world.ground.halfWidth), config.abilities.seeds);
     placeSpecialAnchors();
     refreshBands();
   };
+  /** The HUD bar's top: the summit, or in endless mode the top of the loaded tree. */
+  const hudTop = () => (stream ? tree.height : summit);
   /** Mark this tree's special anchors; their plain dots give way to SpecialAnchorRenderer. */
   function placeSpecialAnchors(): void {
-    specials.setup(placeSpecials(tree, config.world.specialAnchors, config.weather.storm, config.world.seed), tree.anchors);
+    const spots = stream ? stream.specials : placeSpecials(tree, config.world.specialAnchors, config.weather.storm, config.world.seed);
+    specials.setup(spots, tree.anchors);
     // Re-marked mid-swing (DevPanel): the vine in hand is no new hook; a strike drawn by a rod
     // that may be gone now falls where it was warned instead.
     specials.adoptHook(player.anchor?.id ?? null);
     drawnRod = null;
-    treeRenderer.setHiddenAnchors(new Set(specials.spots.map((s) => s.spot.anchorId)));
+    treeStack.setHiddenAnchors(new Set(specials.spots.map((s) => s.spot.anchorId)));
     player.setAnchors(specials.hookable);
   }
+  /**
+   * Endless chunks streamed in or out: hand the new world to collision, wind, drawing, seeds and
+   * special anchors in place. Nothing respawns and no live state resets.
+   */
+  const applyStream = () => {
+    if (!stream) return;
+    tree = stream.world;
+    collision.rebuild(tree, config.world.ground, stream.hasSwamp); // the recycled swamp is no floor
+    wind.rebuild(windSeed(), windLayout()); // same seed: the gusts carry on unchanged
+    treeStack.sync(stream.chunks, paletteAt, config.world.ground);
+    seedField.setSpots(stream.seeds);
+    specials.sync(stream.specials, tree.anchors);
+    treeStack.setHiddenAnchors(new Set(specials.spots.map((s) => s.spot.anchorId)));
+    player.setAnchors(specials.hookable);
+    // A vine on an anchor that is gone lets go (in practice the player's own chunk is never recycled).
+    if (player.anchor && !specials.hookable.includes(player.anchor)) player.dropVine();
+    // A strike warned at a copper blossom that was just recycled falls where it was warned.
+    if (drawnRod && !specials.stateOf(drawnRod.spot.anchorId)) drawnRod = null;
+    camera.setBounds(worldBounds());
+    run.total = stream.seedsPlaced;
+    refreshBands();
+    stats.branches = tree.branches.length;
+    stats.anchors = tree.anchors.length;
+  };
   const refreshBands = () => {
-    bandColors = Array.from({ length: HUD_BANDS }, (_, i) => biomes.sample(hudBandAltitude(i, summit)).palette.particle);
+    bandColors = Array.from({ length: HUD_BANDS }, (_, i) => sampleBiome(hudBandAltitude(i, hudTop())).palette.particle);
   };
   const applyAbilities = () => {
     player.extraAirDashes = run.has('doubleDash') ? config.abilities.unlocks.doubleDash.extraAirDashes : 0;
@@ -243,7 +300,8 @@ async function bootstrap(): Promise<void> {
   const gainSeeds = (spots: { id: number; x: number; y: number }[]) => {
     for (const spot of spots) {
       const unlocked = run.addSeeds(1);
-      events.emit('seed:collect', { id: spot.id, x: spot.x, y: spot.y, count: run.seeds, total: seedField.spots.length });
+      // Endless has no seed total: 0, so no all-seeds chime.
+      events.emit('seed:collect', { id: spot.id, x: spot.x, y: spot.y, count: run.seeds, total: stream ? 0 : seedField.spots.length });
       for (const id of unlocked) events.emit('ability:unlock', { ability: id, name: config.abilities.unlocks[id].name });
     }
     if (spots.length > 0) applyAbilities();
@@ -252,6 +310,7 @@ async function bootstrap(): Promise<void> {
     config.render.results,
     () => newClimb(false),
     () => newClimb(true),
+    () => switchMode(),
   );
   events.on('seed:collect', (e) => {
     collectibles.burst(e.x, e.y);
@@ -279,6 +338,7 @@ async function bootstrap(): Promise<void> {
     const best = bestTimes.get(treeKey()) ?? null;
     const abilities = run.unlocked().map((id) => config.abilities.unlocks[id].name);
     results.show({
+      mode: 'classic',
       time: e.time,
       seeds: e.seeds,
       total: e.total,
@@ -288,6 +348,20 @@ async function bootstrap(): Promise<void> {
       flow: { total: combo.total, bestLinks: combo.bestLinks, longestScore: combo.longestScore },
     });
     if (!run.assisted && (best === null || e.time < best)) bestTimes.set(treeKey(), e.time);
+  });
+  events.on('run:fall', (e) => {
+    juice.addTrauma(config.abilities.feel.summitTrauma);
+    results.show({
+      mode: 'endless',
+      altitude: e.altitude,
+      time: e.time,
+      seeds: e.seeds,
+      total: 0,
+      abilities: run.unlocked().map((id) => config.abilities.unlocks[id].name),
+      best: null,
+      assisted: run.assisted,
+      flow: { total: combo.total, bestLinks: combo.bestLinks, longestScore: combo.longestScore },
+    });
   });
 
   const altitudeOf = (y: number) => tree.groundY - y;
@@ -341,20 +415,22 @@ async function bootstrap(): Promise<void> {
     airflow: '',
     flow: '',
     specials: '',
+    endless: '',
     energy: 0,
     dashCooldown: 0,
   };
 
   const redraw = () => {
-    treeRenderer.draw(tree, paletteAt, config.world.ground);
+    treeStack.redraw(stackedChunks(), paletteAt, config.world.ground);
     playerRenderer.rebuild();
-    collision.rebuild(tree, config.world.ground);
+    collision.rebuild(tree, config.world.ground, !stream || stream.hasSwamp);
     stats.branches = tree.branches.length;
     stats.anchors = tree.anchors.length;
   };
   const regenerate = () => {
-    tree = generateTree(config.world);
-    camera.setBounds({ min: 0, max: tree.height });
+    stream = mode === 'endless' ? newStream() : null;
+    tree = stream ? stream.world : generateTree(config.world);
+    camera.setBounds(worldBounds());
     redraw();
     wind.rebuild(windSeed(), windLayout());
     parallax.rebuild(config.world.seed);
@@ -368,13 +444,23 @@ async function bootstrap(): Promise<void> {
   /** Climb again (the same tree) or on a new one, from the start: the next archetype, a new seed. */
   function newClimb(newTree: boolean): void {
     if (newTree) {
-      config.world.archetype = nextArchetype(config.world, tree.archetype);
+      // The run's first archetype (in endless mode the tree's lowest chunk may be another one).
+      config.world.archetype = nextArchetype(config.world, config.world.archetype);
       config.world.seed = Math.floor(Math.random() * WORLD_SEED_RANGE);
       regenerate();
       devPanel.refresh(); // shows the new tree; its change events would only regenerate again
       worldDirty = false;
+    } else if (stream) {
+      regenerate(); // endless: start the stream over from the swamp
     }
     resetClimb(); // first, so the spawn refills dashes without last climb's unlocks
+    spawnPlayer();
+  }
+  /** Classic climb <-> endless mode, from the start (results screen E, or the DevPanel). */
+  function switchMode(to: 'classic' | 'endless' = mode === 'endless' ? 'classic' : 'endless'): void {
+    mode = to;
+    regenerate();
+    resetClimb();
     spawnPlayer();
   }
   const applyResolution = () => {
@@ -405,7 +491,7 @@ async function bootstrap(): Promise<void> {
       }
       input.beginStep(dt);
       updateAim();
-      weather.update(dt, altitudeOf(player.feetY), player.body.pos.x);
+      weather.update(dt, weatherAltitude(altitudeOf(player.feetY)), player.body.pos.x);
       // At the summit the climber stands still under the results screen.
       if (run.finished) {
         pendingStrike = null; // the storm is only scenery behind the results
@@ -417,12 +503,19 @@ async function bootstrap(): Promise<void> {
       if (input.wasPressed('grapple') && !player.stunned) sound.playGrappleFire(); // stunned: no hook
       player.grip = weather.grip; // a wet trunk in the storm is slippery
       player.update(dt, input, aim);
+      // Endless: chunks stream in above and out below as the climber moves.
+      if (stream && stream.update(altitudeOf(player.feetY))) applyStream();
       const { body } = player;
       const size = config.physics.player;
       gainSeeds(seedField.collect(SeedField.sweep(body.prevPos, body.pos, size.width, size.height)));
       if (run.update(dt, altitudeOf(player.feetY), summit)) {
         combo.bank(); // the summit ends the last chain, before the results read the total
         events.emit('run:finish', { time: run.time, seeds: run.seeds, total: seedField.spots.length });
+      }
+      // Endless: below the lowest kept chunk is only cloud; falling into it ends the run.
+      if (stream && !stream.hasSwamp && altitudeOf(player.feetY) < stream.floor - config.world.endless.floorDepth && run.end()) {
+        combo.discard(); // the chain in flight is lost with the fall
+        events.emit('run:fall', { time: run.time, seeds: run.seeds, altitude: run.bestAltitude });
       }
       // After the move, so a hit's hitstop freezes the player right where the bolt ends;
       // a strike on the step that reached the summit is only scenery.
@@ -484,10 +577,11 @@ async function bootstrap(): Promise<void> {
     onJumpAltitude: (altitude) => camera.setAltitude(altitude),
     onAutoPanChanged: (enabled) => (camera.autoPan = enabled),
     onShowAnchorsChanged: (visible) => {
-      treeRenderer.showAnchors = visible;
+      treeStack.showAnchors = visible;
       specialView.view.visible = visible;
     },
-    onRespawn: spawnPlayer,
+    // Endless: the spawn is down in the swamp's chunk, so respawning starts the run over.
+    onRespawn: () => (stream ? newClimb(false) : spawnPlayer()),
     onPlayerLookChanged: () => (visualsDirty = true),
     onWindChanged: () => wind.rebuild(windSeed(), windLayout()),
     onShowWindChanged: (visible) => (windRenderer.visible = visible),
@@ -501,6 +595,7 @@ async function bootstrap(): Promise<void> {
     onEnvironmentChanged: () => parallax.rebuild(),
     onToggleMute: () => toggleMute(),
     onSeedsChanged: () => {
+      stream?.replant(); // endless: the loaded chunks' seeds from the new settings
       placeClimb();
       resetClimb();
       run.markAssisted();
@@ -512,9 +607,17 @@ async function bootstrap(): Promise<void> {
       gainSeeds(next.filter((spot) => seedField.take(spot.id)));
     },
     onRestartClimb: () => newClimb(false),
-    onSpecialsChanged: () => placeSpecialAnchors(),
+    onSpecialsChanged: () => {
+      stream?.replant();
+      placeSpecialAnchors();
+    },
     onChargeRods: () => specials.chargeRods(),
+    onSwitchMode: (to) => switchMode(to),
+    onEndlessChanged: () => {
+      if (stream) worldDirty = true; // a fresh endless world from the swamp
+    },
     onGoSummit: () => {
+      if (stream) return; // endless has no summit
       run.markAssisted();
       previewAt(summit);
       // A raised summit (summit.offset > 0) is above every branch: stand at the line itself.
@@ -526,6 +629,7 @@ async function bootstrap(): Promise<void> {
   app.ticker.add((ticker) => {
     if (worldDirty) {
       regenerate();
+      if (stream) spawnPlayer(); // a new endless world starts from the swamp
       run.markAssisted(); // a tree edited mid-climb is not a fair time
     }
     else if (visualsDirty) redraw();
@@ -546,9 +650,9 @@ async function bootstrap(): Promise<void> {
     energyBar.render(player.energy, dash.cooldown, frameSeconds);
 
     // Biome, parallax, particles and weather follow the drawn camera.
-    const sample = biomes.sample(renderCamera.altitude);
+    const sample = sampleBiome(renderCamera.altitude);
     const zoom = config.world.camera.zoom;
-    treeRenderer.setZoom(zoom); // anchors keep a minimum screen size when zoomed out (redrawn only on change)
+    treeStack.setZoom(zoom); // anchors keep a minimum screen size when zoomed out (redrawn only on change)
     const halfW = app.screen.width / 2 / zoom;
     const halfH = app.screen.height / 2 / zoom;
     const centreY = tree.groundY - renderCamera.altitude;
@@ -566,18 +670,20 @@ async function bootstrap(): Promise<void> {
     collectibles.step(simDt);
     collectibles.render(seedField.spots, (id) => seedField.isCollected(id), summitPoint, simNow);
     specialView.render(specials.spots, config.world.specialAnchors, viewRect, zoom, simNow, simDt);
+    cloudSea.render(stream && !stream.hasSwamp ? tree.groundY - stream.floor : null, viewRect, simNow);
     airflow.update(simDt, run.has('airflowSight') && player.state === 'gliding');
     airflow.render(wind, renderPlayer.x, renderPlayer.y, simNow);
     hud.render(
       {
         altitude: altitudeOf(player.feetY),
         bestAltitude: run.bestAltitude,
-        summit,
+        summit: hudTop(),
         time: run.time,
         seeds: seedField.spots,
         isCollected: (id) => seedField.isCollected(id),
         collected: seedField.collected,
         bandColors,
+        endless: stream !== null,
       },
       app.screen.width,
       app.screen.height,
@@ -595,15 +701,18 @@ async function bootstrap(): Promise<void> {
       app.screen.width,
       frameSeconds,
     );
-    stats.climb = `${seedField.collected}/${seedField.spots.length} ${formatTime(run.time)} ${run.unlocked().join(',') || '-'}${run.finished ? ' ✓' : ''}`;
+    stats.climb = `${seedField.collected}${stream ? '' : `/${seedField.spots.length}`} ${formatTime(run.time)} ${run.unlocked().join(',') || '-'}${run.finished ? ' ✓' : ''}`;
     const sightSeeds = config.abilities.unlocks.airflowSight.seeds;
     stats.airflow = `${run.has('airflowSight') ? '已解鎖' : `未解鎖 ${run.seeds}/${sightSeeds}`} · ${player.state === 'gliding' ? '滑翔中' : player.state} · ${Math.round(airflow.visibility * 100)}% · ${airflow.streakCount} 條`;
     stats.flow = combo.links > 0
       ? `×${combo.multiplier.toFixed(2)} ${combo.links}連 ${combo.points}分 剩${Math.round(combo.timeLeft * 100)}% · 總${combo.total}`
       : `— · 總${combo.total} 最長${combo.bestLinks}連`;
     stats.specials = describeSpecials(specials.spots);
+    stats.endless = stream
+      ? `無盡 · 樹段 ${stream.chunks.map((c) => c.index).join(',')} · 雲海 ${stream.hasSwamp ? '—' : Math.round(stream.floor)} · 頂 ${Math.round(tree.height)}`
+      : '經典';
     const speedNow = Math.hypot(player.body.vel.x, player.body.vel.y);
-    sound.updateWind(speedNow, altitudeOf(player.feetY), player.state === 'gliding');
+    sound.updateWind(speedNow, weatherAltitude(altitudeOf(player.feetY)), player.state === 'gliding');
     stats.biome = sample.blend > 0 ? `${sample.name} (${Math.round(sample.blend * 100)}%)` : sample.name;
     stats.weather = `${weather.mode} 霧${weather.mist.toFixed(1)} 雷${weather.storm.toFixed(1)} 抓${weather.grip.toFixed(2)}`;
 
@@ -625,12 +734,22 @@ async function bootstrap(): Promise<void> {
   });
 
   // Dev-only handle for automated browser checks (Playwright, Antigravity); not in production builds.
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), specials, combo, world: () => ({ tree, collision }) } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), specials, combo, world: () => ({ tree, collision }), endless: () => ({ mode, stream, switchMode }), treeStack, app } });
 
   // Preview: stand on the branch closest to an altitude (or on the swamp), camera on it.
   function previewAt(altitude: number): void {
+    if (stream) {
+      // Endless: below the cloud floor means a fresh run; above, stream the chunks there first.
+      if (altitude < stream.floor) {
+        regenerate();
+        if (!stream) return;
+      }
+      for (let i = 0; i < PREVIEW_STREAM_STEPS && stream.update(altitude); i++);
+      applyStream();
+    }
     let best: { x: number; feetY: number } = { x: config.physics.player.spawnX, feetY: tree.groundY };
-    let bestGap = altitude;
+    // With the swamp gone, a branch however far is better than a fall into the clouds.
+    let bestGap = stream && !stream.hasSwamp ? Infinity : altitude;
     for (const b of tree.branches) {
       const gap = Math.abs(b.altitude - altitude);
       if (gap >= bestGap) continue;
@@ -674,6 +793,11 @@ async function bootstrap(): Promise<void> {
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return; // typing in the DevPanel
     if (e.code === 'Enter' && t?.tagName === 'BUTTON') return; // the focused button acts on Enter itself
     const replay = e.code === 'KeyR' || e.code === 'Enter';
+    if (e.code === 'KeyE') {
+      e.preventDefault();
+      switchMode();
+      return;
+    }
     if (!replay && e.code !== 'KeyN') return;
     e.preventDefault();
     newClimb(!replay);

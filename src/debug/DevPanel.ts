@@ -50,6 +50,8 @@ export interface LoopStats {
   flow: string;
   /** Special anchors: springs coiled, twigs cracking or broken, rods charged. */
   specials: string;
+  /** Mode, and in endless mode the loaded chunks, the cloud floor and the loaded top. */
+  endless: string;
 }
 
 export interface DevPanelHooks {
@@ -92,6 +94,10 @@ export interface DevPanelHooks {
   onSpecialsChanged(): void;
   /** Fill every copper blossom's charge, to test a discharge without a storm. */
   onChargeRods(): void;
+  /** Start a classic climb or an endless run, from the start. */
+  onSwitchMode(mode: 'classic' | 'endless'): void;
+  /** Endless settings changed: start the endless run over (in endless mode). */
+  onEndlessChanged(): void;
 }
 
 type Range = readonly [min: number, max: number, step?: number];
@@ -385,6 +391,22 @@ const SPECIAL_RANGES: Record<string, Range> = {
   rodAttractRadius: [0, 1000, 5],
   rodAttractHeight: [0, 2000, 10],
   rodDischargeEnergy: [0, 200, 1],
+};
+
+/** Endless mode (world.config): the chunk cycle, seams, streaming and the cloud floor. */
+const ENDLESS_RANGES: Record<string, Range> = {
+  cycleFrom: [500, 9000, 50], // later chunks are the classic tree from here to cycleTop
+  cycleTop: [2000, MAX_ALTITUDE, 50],
+  topMargin: [0, 600, 5],
+  gapMinAbove: [0, 3000, 10],
+  gapsPerChunk: [0, 4, 1],
+  seamBlend: [0, 3000, 10],
+  seamBarStep: [100, 600, 5], // at most this far between rungs across a seam
+  seamBarReach: [100, 1500, 10],
+  loadAhead: [500, 12000, 50],
+  keepBelow: [500, 12000, 50],
+  floorDepth: [0, 2000, 10],
+  seedsPerChunk: [0, 30, 1],
 };
 
 /** Special anchor keys that decide which anchors are special; changing one re-marks them. */
@@ -693,6 +715,7 @@ export class DevPanel {
     this.buildDash();
     this.buildClimb();
     this.buildFlow();
+    this.buildEndless();
     this.buildWeatherAndAudio();
     this.buildTree();
     this.buildPalette();
@@ -765,6 +788,7 @@ export class DevPanel {
     f.addBinding(this.stats, 'airflow', { ...ro });
     f.addBinding(this.stats, 'flow', { ...ro, label: 'flow combo' });
     f.addBinding(this.stats, 'specials', { ...ro, label: 'special anchors' });
+    f.addBinding(this.stats, 'endless', { ...ro, label: 'mode / chunks' });
   }
 
   /** The values asked for most while tuning the swing, at the top of the panel. */
@@ -930,6 +954,14 @@ export class DevPanel {
     f.addBinding(this.config.world.summit, 'offset', { label: 'summit offset', min: -1500, max: 300, step: 10 }).on('change', () =>
       this.hooks.onSeedsChanged(),
     );
+  }
+
+  /** Endless mode (world.config endless): start either mode, tune the streaming. */
+  private buildEndless(): void {
+    const f = this.pane.addFolder({ title: 'Endless · world.config', expanded: false });
+    f.addButton({ title: 'Start endless run' }).on('click', () => this.hooks.onSwitchMode('endless'));
+    f.addButton({ title: 'Start classic climb' }).on('click', () => this.hooks.onSwitchMode('classic'));
+    bindValues(f, this.config.world.endless, ENDLESS_RANGES, () => this.hooks.onEndlessChanged());
   }
 
   /** Special anchors (world.config) and the flow combo they feed (abilities.config). */

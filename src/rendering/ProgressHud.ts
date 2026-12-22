@@ -23,6 +23,11 @@ export function hudBandAltitude(i: number, summit: number): number {
 }
 
 /** m:ss.t, tenths truncated so 59.99 s never shows as 0:60.0. */
+/** The seed counter: collected / total on a classic climb, just the count in endless mode (null). */
+export function seedCounter(collected: number, total: number | null): string {
+  return total === null ? `風之種子 ${collected}` : `風之種子 ${collected} / ${total}`;
+}
+
 export function formatTime(seconds: number): string {
   const t = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
   const tenths = Math.floor(t * 10 + 1e-6);
@@ -47,6 +52,8 @@ export interface HudReading {
   collected: number;
   /** HUD_BANDS biome colours, bottom to top (cached by the caller; see hudBandAltitude). */
   bandColors: readonly number[];
+  /** Endless mode: no seed total (chunks keep coming). */
+  endless?: boolean;
 }
 
 export class ProgressHud {
@@ -115,7 +122,7 @@ export class ProgressHud {
     g.circle(x, progressY(r.altitude, r.summit, top, bottom), s.markerRadius).fill(parseHex(s.markerColor));
 
     this.counter.position.set(s.textX, s.textY);
-    this.counter.text = `風之種子 ${r.collected} / ${r.seeds.length}    ${formatTime(r.time)}`;
+    this.counter.text = `${seedCounter(r.collected, r.endless ? null : r.seeds.length)}    ${formatTime(r.time)}`;
 
     this.updateBanner(screenW, screenH, dt);
   }

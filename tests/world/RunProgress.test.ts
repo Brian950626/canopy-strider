@@ -79,3 +79,17 @@ describe('RunProgress', () => {
     expect(run.has('doubleDash')).toBe(false);
   });
 });
+
+describe('RunProgress endless', () => {
+  it('never finishes on altitude with no summit, and ends once on a fall', () => {
+    const { run } = make();
+    run.begin();
+    expect(run.update(0.5, 50000, Infinity)).toBe(false);
+    expect(run.bestAltitude).toBe(50000);
+    expect(run.end()).toBe(true);
+    expect(run.finished).toBe(true);
+    expect(run.end()).toBe(false); // only once
+    run.update(1, 60000, Infinity);
+    expect(run.time).toBeCloseTo(0.5, 9); // the clock stopped at the fall
+  });
+});

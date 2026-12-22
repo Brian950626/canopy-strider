@@ -44,13 +44,16 @@ export class CollisionSystem {
   private readonly byId = new Map<number, BranchSurface>();
   private groundY = 0;
   private halfWidth = 0;
+  /** False once endless mode has recycled the swamp's chunk: a fall goes on into the clouds. */
+  private solidGround = true;
 
-  constructor(source: CollisionSource, ground: Pick<GroundConfig, 'halfWidth'>) {
-    this.rebuild(source, ground);
+  constructor(source: CollisionSource, ground: Pick<GroundConfig, 'halfWidth'>, solidGround = true) {
+    this.rebuild(source, ground, solidGround);
   }
 
-  /** Re-read the tree (after the DevPanel regenerates it). */
-  rebuild(source: CollisionSource, ground: Pick<GroundConfig, 'halfWidth'>): void {
+  /** Re-read the tree (after the DevPanel regenerates it, or endless chunks stream). */
+  rebuild(source: CollisionSource, ground: Pick<GroundConfig, 'halfWidth'>, solidGround = true): void {
+    this.solidGround = solidGround;
     this.groundY = source.groundY;
     this.halfWidth = Math.max(ground.halfWidth, 0);
     this.byId.clear();
@@ -77,7 +80,7 @@ export class CollisionSystem {
 
   /** Feet y of surface `id` at `x`, or null where it does not exist. */
   surfaceY(id: number, x: number): number | null {
-    if (id === GROUND_ID) return Math.abs(x) <= this.halfWidth ? this.groundY : null;
+    if (id === GROUND_ID) return this.solidGround && Math.abs(x) <= this.halfWidth ? this.groundY : null;
     const surface = this.byId.get(id);
     return surface ? topAt(surface, x) : null;
   }
@@ -99,7 +102,7 @@ export class CollisionSystem {
       }
     }
     if (best) return best;
-    return next.y >= this.groundY ? { id: GROUND_ID, y: this.groundY } : null;
+    return this.solidGround && next.y >= this.groundY ? { id: GROUND_ID, y: this.groundY } : null;
   }
 
   /**

@@ -47,6 +47,8 @@ export interface WindLayout {
   groundY: number;
   /** Highest altitude that gets thermals (the tree's height). */
   topAltitude: number;
+  /** Thermals wholly under this are not kept (endless mode: under the cloud floor). Default 0. */
+  minAltitude?: number;
   /** Trunk centre x at an altitude; thermals are placed around it. */
   trunkX(altitude: number): number;
   /** Fixed columns added after the seeded ones (TreeData.terrain.updrafts). */
@@ -112,6 +114,7 @@ export class WindField implements WindSampler {
       const strength = Math.max(range(rng, w.thermalStrengthMin, w.thermalStrengthMax), 0);
       const offset = rng.range(-1, 1) * Math.max(w.thermalSpread, 0);
       const phase = rng.range(0, 1000) + 0.5;
+      if (baseAltitude + height < (layout.minAltitude ?? 0)) continue; // after drawing its numbers
       const x = layout.trunkX(baseAltitude + height / 2) + offset;
       this.columns.push({ x, baseAltitude, height, radius, strength, phase });
     }

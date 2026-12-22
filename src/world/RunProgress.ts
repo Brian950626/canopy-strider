@@ -36,6 +36,13 @@ export class RunProgress {
     return true;
   }
 
+  /** End the run without a summit (endless: fell into the clouds); true the first time only. */
+  end(): boolean {
+    if (this.finished) return false;
+    this.finished = true;
+    return true;
+  }
+
   markAssisted(): void {
     this.assisted = true;
   }

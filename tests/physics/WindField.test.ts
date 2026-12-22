@@ -241,3 +241,15 @@ describe('WindField.thermalLift', () => {
     expect(CALM_WIND.thermalLift(0, -100, 1)).toBe(0);
   });
 });
+
+describe('WindField with a floor (endless mode)', () => {
+  it('keeps no thermal wholly under minAltitude, and the ones above are the same as without a floor', () => {
+    const w = createConfig().physics.wind;
+    const tall: WindLayout = { groundY: 0, topAltitude: 60000, trunkX: () => 0 };
+    const all = new WindField(w, 7, tall).thermals;
+    const floored = new WindField(w, 7, { ...tall, minAltitude: 40000 }).thermals;
+    expect(floored.length).toBeLessThan(all.length / 2);
+    for (const t of floored) expect(t.baseAltitude + t.height).toBeGreaterThanOrEqual(40000);
+    expect(floored).toEqual(all.filter((t) => t.baseAltitude + t.height >= 40000));
+  });
+});

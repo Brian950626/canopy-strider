@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { formatTime, progressY } from '../../src/rendering/ProgressHud';
+import { formatTime, progressY, seedCounter } from '../../src/rendering/ProgressHud';
 
 describe('formatTime', () => {
   it('shows minutes, seconds and tenths, never rounding up into the next second', () => {
@@ -26,5 +26,12 @@ describe('progressY', () => {
     expect(progressY(-200, 5000, 100, 600)).toBe(600);
     expect(progressY(9000, 5000, 100, 600)).toBe(100);
     expect(progressY(100, 0, 100, 600)).toBe(100);
+  });
+});
+
+describe('seedCounter', () => {
+  it('shows collected / total on a classic climb and only the count in endless mode', () => {
+    expect(seedCounter(3, 12)).toBe('風之種子 3 / 12');
+    expect(seedCounter(20, null)).toBe('風之種子 20');
   });
 });
