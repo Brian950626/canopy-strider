@@ -127,3 +127,26 @@ describe('WeatherSystem', () => {
     expect(strikes).toBe(0);
   });
 });
+
+describe('WeatherSystem strike redirect (a copper blossom drawing the bolt)', () => {
+  it('moves a warned strike to the new x, so the warning and the bolt are both there', () => {
+    const { weather, settings } = make((w) => {
+      w.storm.strikeIntervalMin = w.storm.strikeIntervalMax = 0.5;
+    });
+    const storm = (settings.storm.fromAltitude + settings.storm.toAltitude) / 2;
+    let struck: number | null = null;
+    weather.onWarning = () => expect(weather.redirectStrike(1234)).toBe(true);
+    weather.onStrike = (x) => (struck = x);
+    for (let t = 0; t < 3 && struck === null; t += DT) {
+      weather.update(DT, storm, 0);
+      if (weather.lightning.phase === 'warning') expect(weather.lightning.x).toBe(1234);
+    }
+    expect(struck).toBe(1234);
+  });
+
+  it('refuses outside a warning: no strike is pending to move', () => {
+    const { weather } = make();
+    expect(weather.redirectStrike(50)).toBe(false);
+    expect(weather.lightning.x).not.toBe(50);
+  });
+});

@@ -1297,3 +1297,49 @@ describe('PlayerEntity lightning knockback', () => {
     expect(r.player.stunned).toBe(false);
   });
 });
+
+describe('PlayerEntity special anchor hooks', () => {
+  it('setAnchors swaps what can be hooked without respawning', () => {
+    const r = rig({ anchors: [HIGH] });
+    r.player.spawn(0, 0);
+    r.setAim(10, -390);
+    r.step();
+    expect(r.player.aimTarget?.id).toBe(HIGH.id);
+    const before = { ...r.player.body.pos };
+    r.player.setAnchors([]);
+    expect(r.player.aimTarget).toBeNull(); // no reticle on an anchor that is gone
+    expect(r.player.body.pos).toEqual(before);
+    r.input.press('grapple');
+    r.step();
+    expect(r.player.state).not.toBe('swinging');
+  });
+
+  it('dropVine lets go now, keeping the swing velocity', () => {
+    const r = rig({ anchors: [PIVOT] });
+    startSwing(r);
+    r.step(10);
+    const vel = { ...r.player.body.vel };
+    r.player.dropVine();
+    expect(r.player.state).toBe('airborne');
+    expect(r.player.anchor).toBeNull();
+    expect(r.player.body.vel).toEqual(vel);
+    r.player.dropVine(); // not swinging: nothing happens
+    expect(r.player.state).toBe('airborne');
+  });
+
+  it('refreshAirDashes gives back the air dashes of an air stint', () => {
+    const r = rig();
+    r.player.spawn(0, -800);
+    r.input.press('dash');
+    r.step(2);
+    expect(r.player.state).toBe('dashing');
+    r.step(30);
+    r.player.refreshAirDashes();
+    r.player.energy.reset();
+    r.input.release('dash');
+    r.step();
+    r.input.press('dash');
+    r.step(2);
+    expect(r.player.state).toBe('dashing');
+  });
+});

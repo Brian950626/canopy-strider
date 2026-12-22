@@ -35,6 +35,10 @@ import { strikePlayer } from './world/LightningStrike';
 import { SeedField, placeSeeds, summitAltitude } from './world/SeedField';
 import { generateTree, nextArchetype, trunkAt, type TreeData } from './world/TreeGenerator';
 import { WeatherSystem } from './world/WeatherSystem';
+import { FlowCombo } from './world/FlowCombo';
+import { SpecialAnchors, placeSpecials, type SpecialState } from './world/SpecialAnchors';
+import { SpecialAnchorRenderer } from './rendering/SpecialAnchorRenderer';
+import { ComboHud } from './rendering/ComboHud';
 
 /** Exponential smoothing for the FPS readout only. */
 const FPS_SMOOTHING = 0.1;
@@ -106,10 +110,22 @@ async function bootstrap(): Promise<void> {
     events,
   });
   const weather = new WeatherSystem(config.weather, config.world.seed ^ WEATHER_SEED_SALT);
+  // Special anchors (spring buds, dead twigs, copper blossoms) and the flow combo they feed.
+  const specials = new SpecialAnchors(config.world.specialAnchors, events);
+  const combo = new FlowCombo(config.abilities.combo);
+  combo.connect(events);
   /** Where the current bolt ends: the branch that took it, the player it hit, or null. */
   let boltTarget: Vec2 | null = null;
   /** A strike from this step's weather, applied after the player moved (see the step). */
   let pendingStrike: number | null = null;
+  /** The copper blossom that drew the strike now being warned, if any. */
+  let drawnRod: SpecialState | null = null;
+  weather.onWarning = (x) => {
+    drawnRod = null;
+    if (run.finished) return; // the storm is only scenery behind the results
+    const rod = specials.attractStrike(x, player.body.pos.y);
+    if (rod && weather.redirectStrike(rod.spot.x)) drawnRod = rod;
+  };
   weather.onStrike = (x) => {
     juice.addTrauma(config.weather.storm.strikeTrauma);
     boltTarget = null;
@@ -118,10 +134,19 @@ async function bootstrap(): Promise<void> {
   /** Lightning meets the player: hit (thrown, stunned, drained) or sheltered by a branch. */
   const applyStrike = (x: number) => {
     const storm = config.weather.storm;
+    // A strike a copper blossom drew ends on it, charging it full; the player is spared.
+    const rod = drawnRod;
+    drawnRod = null;
+    if (rod && rod.spot.x === x) {
+      boltTarget = { x: rod.spot.x, y: rod.spot.y };
+      specials.strikeRod(rod.spot.anchorId);
+      return;
+    }
     const { outcome, energyLost } = strikePlayer(x, player, config.physics.player.height, collision, storm);
     const { pos } = player.body;
     if (outcome.kind === 'hit') {
       boltTarget = { x: pos.x, y: pos.y };
+      specials.forgetHook(); // knocked off the vine: no fling or escape from it
       juice.hitstop(storm.hitHitstop);
       juice.addTrauma(storm.hitTrauma);
       events.emit('lightning:hit', { x, y: pos.y, dir: outcome.dir, energyLost });
@@ -153,8 +178,15 @@ async function bootstrap(): Promise<void> {
   const airflow = new AirflowSight(config.render.airflow);
   world.addChildAt(collectibles.view, world.getChildIndex(playerRenderer.view));
   world.addChildAt(airflow.view, world.getChildIndex(playerRenderer.view));
+  // Special anchors over the tree (their plain dots are left out), under the player.
+  const specialView = new SpecialAnchorRenderer(config.render.specialAnchorView);
+  specialView.connect(events);
+  world.addChildAt(specialView.view, world.getChildIndex(collectibles.view));
   const hud = new ProgressHud(config.render.progressHud);
   app.stage.addChild(hud.view);
+  const comboHud = new ComboHud(config.render.comboHud);
+  comboHud.connect(events);
+  app.stage.addChild(comboHud.view);
   let summit = 0;
   let summitPoint = { x: 0, y: 0 };
   let seedField = new SeedField([], config.abilities.seeds);
@@ -174,8 +206,19 @@ async function bootstrap(): Promise<void> {
       summitPoint = { x: top.points[mid]!.x, y: Math.min(onBranch, tree.groundY - summit) };
     }
     seedField = new SeedField(placeSeeds(tree, config.abilities.seeds, summit, config.world.seed, config.world.ground.halfWidth), config.abilities.seeds);
+    placeSpecialAnchors();
     refreshBands();
   };
+  /** Mark this tree's special anchors; their plain dots give way to SpecialAnchorRenderer. */
+  function placeSpecialAnchors(): void {
+    specials.setup(placeSpecials(tree, config.world.specialAnchors, config.weather.storm, config.world.seed), tree.anchors);
+    // Re-marked mid-swing (DevPanel): the vine in hand is no new hook; a strike drawn by a rod
+    // that may be gone now falls where it was warned instead.
+    specials.adoptHook(player.anchor?.id ?? null);
+    drawnRod = null;
+    treeRenderer.setHiddenAnchors(new Set(specials.spots.map((s) => s.spot.anchorId)));
+    player.setAnchors(specials.hookable);
+  }
   const refreshBands = () => {
     bandColors = Array.from({ length: HUD_BANDS }, (_, i) => biomes.sample(hudBandAltitude(i, summit)).palette.particle);
   };
@@ -189,6 +232,11 @@ async function bootstrap(): Promise<void> {
     collectibles.reset();
     airflow.reset();
     hud.reset();
+    combo.reset(); // a fresh flow total and records
+    comboHud.reset();
+    specials.reset(); // twigs whole, springs coiled, rods empty
+    specialView.reset();
+    player.setAnchors(specials.hookable);
     results.hide();
   };
   /** Count collected seeds and announce what they unlock. */
@@ -209,6 +257,19 @@ async function bootstrap(): Promise<void> {
     collectibles.burst(e.x, e.y);
     juice.addTrauma(config.abilities.feel.seedTrauma);
   });
+  // Special anchors and the flow combo: shake (and a short freeze for a discharge).
+  const feel = config.abilities.feel;
+  events.on('spring:launch', () => juice.addTrauma(feel.springTrauma));
+  events.on('deadwood:snap', (e) => {
+    if (e.holding) juice.addTrauma(feel.snapTrauma);
+  });
+  events.on('rod:strike', () => juice.addTrauma(feel.rodStrikeTrauma));
+  events.on('rod:discharge', () => {
+    juice.hitstop(feel.dischargeHitstop);
+    juice.addTrauma(feel.dischargeTrauma);
+  });
+  events.on('combo:bank', () => juice.addTrauma(feel.comboBankTrauma));
+  events.on('combo:drop', () => juice.addTrauma(feel.comboDropTrauma));
   events.on('ability:unlock', (e) => {
     hud.announce(`解鎖能力：${e.name}`);
     juice.addTrauma(config.abilities.feel.unlockTrauma);
@@ -217,13 +278,28 @@ async function bootstrap(): Promise<void> {
     juice.addTrauma(config.abilities.feel.summitTrauma);
     const best = bestTimes.get(treeKey()) ?? null;
     const abilities = run.unlocked().map((id) => config.abilities.unlocks[id].name);
-    results.show({ time: e.time, seeds: e.seeds, total: e.total, abilities, best, assisted: run.assisted });
+    results.show({
+      time: e.time,
+      seeds: e.seeds,
+      total: e.total,
+      abilities,
+      best,
+      assisted: run.assisted,
+      flow: { total: combo.total, bestLinks: combo.bestLinks, longestScore: combo.longestScore },
+    });
     if (!run.assisted && (best === null || e.time < best)) bestTimes.set(treeKey(), e.time);
   });
 
   const altitudeOf = (y: number) => tree.groundY - y;
+  /** Before any respawn or teleport: a chain in flight is not banked, the vine is forgotten. */
+  const forgetFlight = () => {
+    combo.discard();
+    specials.forgetHook();
+    drawnRod = null;
+  };
   const spawnPlayer = () => {
     const p = config.physics.player;
+    forgetFlight();
     player.spawn(p.spawnX, tree.groundY - p.spawnAltitude);
     juice.reset();
     weather.reset();
@@ -263,6 +339,8 @@ async function bootstrap(): Promise<void> {
     weather: '',
     climb: '',
     airflow: '',
+    flow: '',
+    specials: '',
     energy: 0,
     dashCooldown: 0,
   };
@@ -280,7 +358,8 @@ async function bootstrap(): Promise<void> {
     redraw();
     wind.rebuild(windSeed(), windLayout());
     parallax.rebuild(config.world.seed);
-    player.setWorld(collision, tree.anchors);
+    forgetFlight();
+    player.setWorld(collision, tree.anchors); // placeClimb below hands it the hookable anchors
     juice.reset();
     weather.reset();
     placeClimb();
@@ -342,6 +421,7 @@ async function bootstrap(): Promise<void> {
       const size = config.physics.player;
       gainSeeds(seedField.collect(SeedField.sweep(body.prevPos, body.pos, size.width, size.height)));
       if (run.update(dt, altitudeOf(player.feetY), summit)) {
+        combo.bank(); // the summit ends the last chain, before the results read the total
         events.emit('run:finish', { time: run.time, seeds: run.seeds, total: seedField.spots.length });
       }
       // After the move, so a hit's hitstop freezes the player right where the bolt ends;
@@ -349,6 +429,12 @@ async function bootstrap(): Promise<void> {
       if (pendingStrike !== null) {
         if (!run.finished) applyStrike(pendingStrike);
         pendingStrike = null;
+      }
+      // After lightning, so a knock-off is seen as a stun and not as a let-go; nothing after the
+      // summit, whose step already banked the last chain for the results.
+      if (!run.finished) {
+        specials.update(dt, player, weather.storm);
+        combo.step(dt, wind.thermalLift(body.pos.x, body.pos.y, player.time), player.state === 'gliding');
       }
       juice.stepSquash(dt);
       // prevPos, so a ghost is never drawn ahead of the interpolated player; dense while dashing.
@@ -397,7 +483,10 @@ async function bootstrap(): Promise<void> {
     onDisplayChanged: applyResolution,
     onJumpAltitude: (altitude) => camera.setAltitude(altitude),
     onAutoPanChanged: (enabled) => (camera.autoPan = enabled),
-    onShowAnchorsChanged: (visible) => (treeRenderer.showAnchors = visible),
+    onShowAnchorsChanged: (visible) => {
+      treeRenderer.showAnchors = visible;
+      specialView.view.visible = visible;
+    },
     onRespawn: spawnPlayer,
     onPlayerLookChanged: () => (visualsDirty = true),
     onWindChanged: () => wind.rebuild(windSeed(), windLayout()),
@@ -423,6 +512,8 @@ async function bootstrap(): Promise<void> {
       gainSeeds(next.filter((spot) => seedField.take(spot.id)));
     },
     onRestartClimb: () => newClimb(false),
+    onSpecialsChanged: () => placeSpecialAnchors(),
+    onChargeRods: () => specials.chargeRods(),
     onGoSummit: () => {
       run.markAssisted();
       previewAt(summit);
@@ -441,6 +532,7 @@ async function bootstrap(): Promise<void> {
     if (visualsDirty) {
       applyMuteStyle();
       hud.applyStyle();
+      comboHud.applyStyle();
       refreshBands();
     }
     worldDirty = visualsDirty = false;
@@ -473,6 +565,7 @@ async function bootstrap(): Promise<void> {
     updraftView.render(tree.terrain.updrafts, tree.groundY, viewRect, simNow);
     collectibles.step(simDt);
     collectibles.render(seedField.spots, (id) => seedField.isCollected(id), summitPoint, simNow);
+    specialView.render(specials.spots, config.world.specialAnchors, viewRect, zoom, simNow, simDt);
     airflow.update(simDt, run.has('airflowSight') && player.state === 'gliding');
     airflow.render(wind, renderPlayer.x, renderPlayer.y, simNow);
     hud.render(
@@ -490,9 +583,25 @@ async function bootstrap(): Promise<void> {
       app.screen.height,
       frameSeconds,
     );
+    comboHud.render(
+      {
+        links: combo.links,
+        multiplier: combo.multiplier,
+        points: combo.points,
+        timeLeft: combo.timeLeft,
+        total: combo.total,
+        minLinks: config.abilities.combo.minLinks,
+      },
+      app.screen.width,
+      frameSeconds,
+    );
     stats.climb = `${seedField.collected}/${seedField.spots.length} ${formatTime(run.time)} ${run.unlocked().join(',') || '-'}${run.finished ? ' ✓' : ''}`;
     const sightSeeds = config.abilities.unlocks.airflowSight.seeds;
     stats.airflow = `${run.has('airflowSight') ? '已解鎖' : `未解鎖 ${run.seeds}/${sightSeeds}`} · ${player.state === 'gliding' ? '滑翔中' : player.state} · ${Math.round(airflow.visibility * 100)}% · ${airflow.streakCount} 條`;
+    stats.flow = combo.links > 0
+      ? `×${combo.multiplier.toFixed(2)} ${combo.links}連 ${combo.points}分 剩${Math.round(combo.timeLeft * 100)}% · 總${combo.total}`
+      : `— · 總${combo.total} 最長${combo.bestLinks}連`;
+    stats.specials = describeSpecials(specials.spots);
     const speedNow = Math.hypot(player.body.vel.x, player.body.vel.y);
     sound.updateWind(speedNow, altitudeOf(player.feetY), player.state === 'gliding');
     stats.biome = sample.blend > 0 ? `${sample.name} (${Math.round(sample.blend * 100)}%)` : sample.name;
@@ -516,7 +625,7 @@ async function bootstrap(): Promise<void> {
   });
 
   // Dev-only handle for automated browser checks (Playwright, Antigravity); not in production builds.
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), world: () => ({ tree, collision }) } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), specials, combo, world: () => ({ tree, collision }) } });
 
   // Preview: stand on the branch closest to an altitude (or on the swamp), camera on it.
   function previewAt(altitude: number): void {
@@ -529,6 +638,7 @@ async function bootstrap(): Promise<void> {
       best = { x: b.points[mid]!.x, feetY: b.points[mid]!.y - b.widths[mid]! / 2 };
       bestGap = gap;
     }
+    forgetFlight();
     player.spawn(best.x, best.feetY);
     juice.reset();
     weather.reset();
@@ -579,6 +689,31 @@ async function bootstrap(): Promise<void> {
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) loop.reset();
   });
+}
+
+/** DevPanel readout: how many of each special, and how many are cracking, broken or charged. */
+function describeSpecials(spots: readonly SpecialState[]): string {
+  let springs = 0;
+  let coiled = 0;
+  let twigs = 0;
+  let broken = 0;
+  let cracking = 0;
+  let rods = 0;
+  let charged = 0;
+  for (const s of spots) {
+    if (s.spot.kind === 'spring') {
+      springs++;
+      if (s.phase === 'ready') coiled++;
+    } else if (s.spot.kind === 'deadwood') {
+      twigs++;
+      if (s.phase === 'broken') broken++;
+      if (s.phase === 'cracking') cracking++;
+    } else {
+      rods++;
+      if (s.charge >= 1) charged++;
+    }
+  }
+  return `藤芽 ${coiled}/${springs} · 枯枝 ${twigs}（裂${cracking} 斷${broken}） · 銅花 ${rods}（滿${charged}）`;
 }
 
 bootstrap().catch((error: unknown) => {

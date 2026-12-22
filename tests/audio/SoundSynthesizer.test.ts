@@ -266,12 +266,34 @@ describe('SoundSynthesizer without Web Audio', () => {
 /** Minimal stand-in for AudioContext: records every node it creates. */
 function fakeContext(state: AudioContextState) {
   const nodes: string[] = [];
-  const param = () => {
+  const oscFreqs: number[][] = [];
+  const param = (recordSet?: number[]) => {
     const p = {
       value: 0,
-      setValueAtTime: () => p,
-      setTargetAtTime: () => p,
-      exponentialRampToValueAtTime: () => p,
+      setValueAtTime: (value: number, startTime: number) => {
+        if (!Number.isFinite(value) || !Number.isFinite(startTime) || startTime < 0) {
+          throw new RangeError(`Invalid setValueAtTime(${value}, ${startTime})`);
+        }
+        recordSet?.push(value);
+        return p;
+      },
+      setTargetAtTime: (target: number, startTime: number, timeConstant: number) => {
+        if (
+          !Number.isFinite(target) ||
+          !Number.isFinite(startTime) ||
+          !Number.isFinite(timeConstant) ||
+          timeConstant <= 0
+        ) {
+          throw new RangeError(`Invalid setTargetAtTime(${target}, ${startTime}, ${timeConstant})`);
+        }
+        return p;
+      },
+      exponentialRampToValueAtTime: (value: number, endTime: number) => {
+        if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(endTime) || endTime < 0) {
+          throw new RangeError(`Invalid exponentialRampToValueAtTime(${value}, ${endTime})`);
+        }
+        return p;
+      },
       linearRampToValueAtTime: () => p,
       cancelScheduledValues: () => p,
     };
@@ -289,12 +311,27 @@ function fakeContext(state: AudioContextState) {
     resume: () => Promise.resolve(),
     createGain: () => node('gain', { gain: param() }),
     createBiquadFilter: () => node('filter', { type: 'lowpass', frequency: param(), Q: param() }),
-    createOscillator: () => node('osc', { type: 'sine', frequency: param(), start: () => undefined, stop: () => undefined, onended: null }),
+    createOscillator: () => {
+      const freqs: number[] = [];
+      oscFreqs.push(freqs);
+      return node('osc', {
+        type: 'sine',
+        frequency: param(freqs),
+        start: () => undefined,
+        stop: () => undefined,
+        onended: null,
+      });
+    },
     createStereoPanner: () => node('pan', { pan: param() }),
     createBufferSource: () => node('source', { buffer: null, loop: false, start: () => undefined, stop: () => undefined, onended: null }),
     createBuffer: (_channels: number, length: number, rate: number) => ({ duration: length / rate, getChannelData: () => new Float32Array(length) }),
   };
-  return { ctx: ctx as unknown as AudioContext, nodes, setState: (s: AudioContextState) => ((ctx as { state: AudioContextState }).state = s) };
+  return {
+    ctx: ctx as unknown as AudioContext,
+    nodes,
+    oscFreqs,
+    setState: (s: AudioContextState) => ((ctx as { state: AudioContextState }).state = s),
+  };
 }
 
 describe('SoundSynthesizer with a Web Audio context', () => {
@@ -453,5 +490,217 @@ describe('SoundSynthesizer chime pile-ups', () => {
     const one = fake.nodes.length - graph;
     for (let i = 2; i <= 12; i++) synth.playSeedChime(i, 12);
     expect(fake.nodes.length - graph).toBe(one);
+  });
+});
+
+describe('special anchor and combo voices', () => {
+  function exerciseNewVoices(synth: SoundSynthesizer): void {
+    synth.playDeadwoodCreak();
+    synth.playDeadwoodSnap(false);
+    synth.playDeadwoodSnap(true);
+    synth.playSpringLaunch(600);
+    synth.playRodCharged();
+    synth.playRodZap();
+    synth.playRodDischarge();
+    synth.playComboLink(3);
+    synth.playComboBank(2.5);
+    synth.playComboDrop();
+  }
+
+  it('safely no-ops with a null context and creates no nodes while suspended', () => {
+    const nullSynth = new SoundSynthesizer(makeConfig(), () => null);
+    expect(() => exerciseNewVoices(nullSynth)).not.toThrow();
+    nullSynth.unlock();
+    expect(() => exerciseNewVoices(nullSynth)).not.toThrow();
+
+    const suspended = fakeContext('suspended');
+    const suspendedSynth = new SoundSynthesizer(makeConfig(), () => suspended.ctx);
+    suspendedSynth.unlock();
+    const baseNodes = suspended.nodes.length;
+    exerciseNewVoices(suspendedSynth);
+    expect(suspended.nodes.length).toBe(baseNodes);
+  });
+
+  it('creates nodes for every new voice when running', () => {
+    const running = fakeContext('running');
+    const synth = new SoundSynthesizer(makeConfig(), () => running.ctx);
+    synth.unlock();
+
+    const voices: Array<() => void> = [
+      () => synth.playDeadwoodCreak(),
+      () => synth.playDeadwoodSnap(false),
+      () => synth.playDeadwoodSnap(true),
+      () => synth.playSpringLaunch(850),
+      () => synth.playRodCharged(),
+      () => synth.playRodZap(),
+      () => synth.playRodDischarge(),
+      () => synth.playComboLink(2),
+      () => synth.playComboBank(1),
+      () => synth.playComboDrop(),
+    ];
+
+    for (const play of voices) {
+      const before = running.nodes.length;
+      play();
+      expect(running.nodes.length).toBeGreaterThan(before);
+    }
+
+    const beforeLowBank = running.nodes.length;
+    synth.playComboBank(1);
+    const lowBankNodes = running.nodes.length - beforeLowBank;
+
+    const beforeHighBank = running.nodes.length;
+    synth.playComboBank(4);
+    const highBankNodes = running.nodes.length - beforeHighBank;
+    expect(highBankNodes).toBeGreaterThan(lowBankNodes);
+  });
+
+  it('routes special anchor and combo events in connect(bus) and stops after unsubscribe', () => {
+    const synth = new SoundSynthesizer(makeConfig(), () => null);
+    const creakSpy = vi.spyOn(synth, 'playDeadwoodCreak');
+    const snapSpy = vi.spyOn(synth, 'playDeadwoodSnap');
+    const springSpy = vi.spyOn(synth, 'playSpringLaunch');
+    const chargedSpy = vi.spyOn(synth, 'playRodCharged');
+    const zapSpy = vi.spyOn(synth, 'playRodZap');
+    const dischargeSpy = vi.spyOn(synth, 'playRodDischarge');
+    const linkSpy = vi.spyOn(synth, 'playComboLink');
+    const bankSpy = vi.spyOn(synth, 'playComboBank');
+    const dropSpy = vi.spyOn(synth, 'playComboDrop');
+
+    const bus = new EventBus<GameEvents>();
+    const unsubscribe = synth.connect(bus);
+
+    bus.emit('special:hook', { id: 1, kind: 'spring', x: 0, y: 0 });
+    bus.emit('special:hook', { id: 2, kind: 'rod', x: 0, y: 0 });
+    expect(creakSpy).not.toHaveBeenCalled();
+
+    bus.emit('special:hook', { id: 3, kind: 'deadwood', x: 0, y: 0 });
+    bus.emit('deadwood:snap', { id: 3, x: 0, y: 0, holding: true });
+    bus.emit('spring:launch', { id: 1, x: 0, y: 0, speed: 920 });
+    bus.emit('rod:charged', { id: 2, x: 0, y: 0 });
+    bus.emit('rod:strike', { id: 2, x: 0, y: 0 });
+    bus.emit('rod:discharge', { id: 2, x: 0, y: 0, energy: 50 });
+    bus.emit('combo:link', { kind: 'swing', links: 4, multiplier: 1.5, points: 40 });
+    bus.emit('combo:bank', { links: 4, multiplier: 2, score: 80, total: 80 });
+    bus.emit('combo:drop', { links: 3, multiplier: 1.5, reason: 'snap' });
+
+    expect(creakSpy).toHaveBeenCalledTimes(1);
+    expect(snapSpy).toHaveBeenCalledTimes(1);
+    expect(snapSpy).toHaveBeenCalledWith(true);
+    expect(springSpy).toHaveBeenCalledTimes(1);
+    expect(springSpy).toHaveBeenCalledWith(920);
+    expect(chargedSpy).toHaveBeenCalledTimes(1);
+    expect(zapSpy).toHaveBeenCalledTimes(1);
+    expect(dischargeSpy).toHaveBeenCalledTimes(1);
+    expect(linkSpy).toHaveBeenCalledTimes(1);
+    expect(linkSpy).toHaveBeenCalledWith(4);
+    expect(bankSpy).toHaveBeenCalledTimes(1);
+    expect(bankSpy).toHaveBeenCalledWith(2);
+    expect(dropSpy).toHaveBeenCalledTimes(1);
+
+    unsubscribe();
+
+    bus.emit('special:hook', { id: 3, kind: 'deadwood', x: 0, y: 0 });
+    bus.emit('deadwood:snap', { id: 3, x: 0, y: 0, holding: false });
+    bus.emit('spring:launch', { id: 1, x: 0, y: 0, speed: 700 });
+    bus.emit('rod:charged', { id: 2, x: 0, y: 0 });
+    bus.emit('rod:strike', { id: 2, x: 0, y: 0 });
+    bus.emit('rod:discharge', { id: 2, x: 0, y: 0, energy: 50 });
+    bus.emit('combo:link', { kind: 'dash', links: 5, multiplier: 2, points: 50 });
+    bus.emit('combo:bank', { links: 5, multiplier: 2, score: 100, total: 180 });
+    bus.emit('combo:drop', { links: 2, multiplier: 1, reason: 'stun' });
+
+    expect(creakSpy).toHaveBeenCalledTimes(1);
+    expect(snapSpy).toHaveBeenCalledTimes(1);
+    expect(springSpy).toHaveBeenCalledTimes(1);
+    expect(chargedSpy).toHaveBeenCalledTimes(1);
+    expect(zapSpy).toHaveBeenCalledTimes(1);
+    expect(dischargeSpy).toHaveBeenCalledTimes(1);
+    expect(linkSpy).toHaveBeenCalledTimes(1);
+    expect(bankSpy).toHaveBeenCalledTimes(1);
+    expect(dropSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('throttles playComboLink by minInterval and rises in frequency with links', () => {
+    const fake = fakeContext('running');
+    const config = makeConfig();
+    const synth = new SoundSynthesizer(config, () => fake.ctx);
+    synth.unlock();
+
+    const graph = fake.nodes.length;
+    synth.playComboLink(1);
+    const oneNote = fake.nodes.length - graph;
+    expect(oneNote).toBeGreaterThan(0);
+
+    // Same timestamp: throttled by minInterval.
+    synth.playComboLink(2);
+    synth.playComboLink(3);
+    expect(fake.nodes.length - graph).toBe(oneNote);
+
+    const carrierFreqs: number[] = [fake.oscFreqs[0][0]];
+    const step = config.comboLink.minInterval + 0.05;
+    for (let links = 2; links <= 7; links++) {
+      (fake.ctx as unknown as { currentTime: number }).currentTime += step;
+      const beforeOsc = fake.oscFreqs.length;
+      synth.playComboLink(links);
+      expect(fake.oscFreqs.length).toBeGreaterThan(beforeOsc);
+      carrierFreqs.push(fake.oscFreqs[beforeOsc][0]);
+    }
+
+    for (let i = 1; i < carrierFreqs.length; i++) {
+      expect(carrierFreqs[i]).toBeGreaterThan(carrierFreqs[i - 1]);
+    }
+  });
+
+  it('does not throw with extreme config values (0, negative, NaN)', () => {
+    const newSections = [
+      'deadwoodCreak',
+      'deadwoodSnap',
+      'springLaunch',
+      'rodCharged',
+      'rodZap',
+      'rodDischarge',
+      'comboLink',
+      'comboBank',
+      'comboDrop',
+    ] as const;
+
+    const fillExtreme = (cfg: AudioConfig, value: number, keepGainsPositive: boolean): void => {
+      for (const section of newSections) {
+        const record = cfg[section] as Record<string, number | number[]>;
+        for (const key of Object.keys(record)) {
+          const current = record[key];
+          if (Array.isArray(current)) {
+            record[key] = current.map(() => value);
+          } else if (keepGainsPositive && key.toLowerCase().includes('gain')) {
+            record[key] = 0.2;
+          } else {
+            record[key] = value;
+          }
+        }
+      }
+    };
+
+    const extremeValues = [0, -10, Number.NaN];
+    for (const val of extremeValues) {
+      for (const keepGainsPositive of [false, true]) {
+        const fake = fakeContext('running');
+        const cfg = makeConfig((c) => fillExtreme(c, val, keepGainsPositive));
+        const synth = new SoundSynthesizer(cfg, () => fake.ctx);
+        synth.unlock();
+        expect(() => {
+          synth.playDeadwoodCreak();
+          synth.playDeadwoodSnap(false);
+          synth.playDeadwoodSnap(true);
+          synth.playSpringLaunch(val);
+          synth.playRodCharged();
+          synth.playRodZap();
+          synth.playRodDischarge();
+          synth.playComboLink(val);
+          synth.playComboBank(val);
+          synth.playComboDrop();
+        }).not.toThrow();
+      }
+    }
   });
 });

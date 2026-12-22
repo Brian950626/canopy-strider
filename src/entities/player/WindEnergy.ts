@@ -71,6 +71,16 @@ export class WindEnergy {
     return this.amount - before;
   }
 
+  /**
+   * Add energy up to max even during a recharge pause (a copper blossom's discharge is its own
+   * source, not a recharge); the pause keeps running. Returns how much was really added.
+   */
+  charge(amount: number): number {
+    const before = Math.min(this.amount, this.max);
+    this.amount = Math.min(before + (Number.isFinite(amount) ? Math.max(amount, 0) : 0), this.max);
+    return this.amount - before;
+  }
+
   /** Take energy away (a lightning hit), never below 0; returns how much was really taken. */
   drain(amount: number): number {
     const before = Math.min(this.amount, this.max); // max may have been lowered at run time

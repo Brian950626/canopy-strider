@@ -32,3 +32,16 @@ describe('summarizeRun', () => {
     expect(view.badges).toEqual([]);
   });
 });
+
+describe('summarizeRun flow combo', () => {
+  it('lists the flow total and the longest chain when given', () => {
+    const view = summarizeRun({ time: 90, seeds: 3, total: 12, abilities: [], best: null, flow: { total: 1840, bestLinks: 7, longestScore: 620 } });
+    expect(view.rows).toContainEqual(['風流分數', '1840']);
+    expect(view.rows).toContainEqual(['最長連段', '7 連（620 分）']);
+  });
+
+  it('shows a dash for a climb without any banked chain', () => {
+    const view = summarizeRun({ time: 90, seeds: 3, total: 12, abilities: [], best: null, flow: { total: 0, bestLinks: 0, longestScore: 0 } });
+    expect(view.rows).toContainEqual(['最長連段', '—']);
+  });
+});

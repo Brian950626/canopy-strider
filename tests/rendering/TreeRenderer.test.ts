@@ -60,6 +60,20 @@ describe('anchor size', () => {
     expect(anchors.bounds.width).toBeCloseTo(near, 6);
   });
 
+  it('leaves out the dots of special anchors, which SpecialAnchorRenderer draws instead', () => {
+    const config = createConfig();
+    const tree = generateTree(config.world);
+    const biomes = new BiomeManager(config.biomes);
+    const renderer = new TreeRenderer(config.render);
+    renderer.draw(tree, (altitude) => biomes.sample(altitude).palette, config.world.ground);
+    const anchors = renderer.view.getChildByLabel('anchors') as Graphics;
+    const all = anchors.bounds.width;
+    renderer.setHiddenAnchors(new Set(tree.anchors.map((a) => a.id)));
+    expect(anchors.bounds.width).toBe(0);
+    renderer.setHiddenAnchors(new Set());
+    expect(anchors.bounds.width).toBeCloseTo(all, 6);
+  });
+
   it('uses a zoom set before the first draw', () => {
     const config = createConfig();
     const tree = generateTree(config.world);

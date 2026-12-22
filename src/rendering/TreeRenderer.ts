@@ -95,6 +95,15 @@ export class TreeRenderer {
     this.anchorLayer.visible = visible;
   }
 
+  /** Anchors whose plain dot is left out (special anchors, drawn by SpecialAnchorRenderer). */
+  private hidden: ReadonlySet<number> = new Set();
+
+  /** Leave out these anchors' dots; only the anchor layer is redrawn. */
+  setHiddenAnchors(ids: ReadonlySet<number>): void {
+    this.hidden = ids;
+    if (this.drawn) this.drawAnchors(this.drawn.tree, this.drawn.paletteAt);
+  }
+
   /** Size the anchors for the camera zoom; only the anchor layer is redrawn, and only on change. */
   setZoom(zoom: number): void {
     if (!Number.isFinite(zoom) || zoom <= 0 || zoom === this.zoom) return;
@@ -306,6 +315,7 @@ export class TreeRenderer {
     g.clear();
     const size = anchorSize(s, this.zoom);
     for (const a of tree.anchors) {
+      if (this.hidden.has(a.id)) continue;
       const color = paletteAt(tree.groundY - a.y).anchor;
       g.circle(a.x, a.y, size.ringRadius).stroke({ width: size.ringWidth, color, alpha: s.ringAlpha });
       g.circle(a.x, a.y, size.radius).fill({ color, alpha: s.alpha });

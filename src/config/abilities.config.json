@@ -57,6 +57,22 @@
       "name": "滑翔氣流視覺化"
     }
   },
+  "combo": {
+    "linkTimeout": 4,
+    "minLinks": 2,
+    "newKindStep": 0.5,
+    "repeatStep": 0.1,
+    "maxMultiplier": 5,
+    "swingPoints": 10,
+    "thermalPoints": 35,
+    "dashPoints": 15,
+    "springPoints": 30,
+    "deadwoodPoints": 40,
+    "rodPoints": 60,
+    "thermalLinkLift": 150,
+    "thermalRearmLift": 40,
+    "thermalRearmTime": 1
+  },
   "feel": {
     "dashTrauma": 0.32,
     "dashStretch": 0.45,
@@ -70,7 +86,14 @@
     "squashDamping": 18,
     "seedTrauma": 0.12,
     "unlockTrauma": 0.3,
-    "summitTrauma": 0.45
+    "summitTrauma": 0.45,
+    "springTrauma": 0.18,
+    "snapTrauma": 0.3,
+    "rodStrikeTrauma": 0.35,
+    "dischargeTrauma": 0.32,
+    "dischargeHitstop": 0.05,
+    "comboBankTrauma": 0.12,
+    "comboDropTrauma": 0.3
   },
   "energyBar": {
     "x": 24,

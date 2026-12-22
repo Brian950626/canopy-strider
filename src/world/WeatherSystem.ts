@@ -96,6 +96,16 @@ export class WeatherSystem {
     return clamp(ahead.x * g.sensitivity, -g.maxTilt, g.maxTilt);
   }
 
+  /**
+   * Move the strike now being warned to `x` (a copper blossom draws it), so the warning column
+   * and the bolt both show there. False, and nothing changed, outside a warning.
+   */
+  redirectStrike(x: number): boolean {
+    if (this.phaseName !== 'warning' || !Number.isFinite(x)) return false;
+    this.strikeX = x;
+    return true;
+  }
+
   /** Cancel any warning or flash and start a fresh wait (respawn, teleport, new world). */
   reset(): void {
     this.phaseName = 'idle';

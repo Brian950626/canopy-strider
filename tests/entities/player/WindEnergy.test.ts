@@ -181,3 +181,23 @@ describe('WindEnergy, review fixes', () => {
     expect(energy.refill(10)).toBe(10);
   });
 });
+
+describe('WindEnergy charge (a copper blossom discharging)', () => {
+  it('adds energy even during a recharge pause, never past max, and leaves the pause running', () => {
+    const { energy, settings } = makeEnergy();
+    energy.drain(settings.max);
+    energy.pauseRecharge(1);
+    expect(energy.charge(30)).toBe(30);
+    expect(energy.charge(settings.max)).toBe(settings.max - 30);
+    expect(energy.value).toBe(settings.max);
+    energy.drain(10);
+    expect(energy.refill(10)).toBe(0); // the pause itself still holds back ordinary refills
+  });
+
+  it('never takes energy away', () => {
+    const { energy } = makeEnergy();
+    energy.drain(50);
+    expect(energy.charge(-20)).toBe(0);
+    expect(energy.charge(Number.NaN)).toBe(0);
+  });
+});

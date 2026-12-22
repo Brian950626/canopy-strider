@@ -46,6 +46,10 @@ export interface LoopStats {
   climb: string;
   /** Airflow sight: seeds toward its unlock, gliding or not, fade and streaks drawn. */
   airflow: string;
+  /** Flow combo: the chain in flight (multiplier, links, points, time left) and the climb's total. */
+  flow: string;
+  /** Special anchors: springs coiled, twigs cracking or broken, rods charged. */
+  specials: string;
 }
 
 export interface DevPanelHooks {
@@ -84,6 +88,10 @@ export interface DevPanelHooks {
   onRestartClimb(): void;
   /** Stand on the summit branch (finishes the climb). */
   onGoSummit(): void;
+  /** Special anchor placement changed: mark the anchors again (also resets their state). */
+  onSpecialsChanged(): void;
+  /** Fill every copper blossom's charge, to test a discharge without a storm. */
+  onChargeRods(): void;
 }
 
 type Range = readonly [min: number, max: number, step?: number];
@@ -305,6 +313,13 @@ const DASH_FEEL_RANGES: Record<string, Range> = {
   dashTrailInterval: [0.005, 0.1, 0.001],
   dashImpactHitstop: [0, 0.2, 0.005],
   dashImpactTrauma: [0, 1, 0.01],
+  springTrauma: [0, 1, 0.01],
+  snapTrauma: [0, 1, 0.01],
+  rodStrikeTrauma: [0, 1, 0.01],
+  dischargeTrauma: [0, 1, 0.01],
+  dischargeHitstop: [0, 0.2, 0.005],
+  comboBankTrauma: [0, 1, 0.01],
+  comboDropTrauma: [0, 1, 0.01],
   minLandSquashSpeed: [0, 2000, 10],
   landSquashPerSpeed: [0, 0.002, 0.00001],
   maxLandSquash: [0, 0.5, 0.01],
@@ -349,6 +364,48 @@ const ENERGY_BAR_RANGES: Record<string, Range> = {
   smoothing: [0, 40, 0.5],
   pulseSpeed: [0, 20, 0.1],
   pulseAmount: [0, 1, 0.01],
+};
+
+/** Special anchors (world.config): placement shares re-mark the anchors; the rest is read live. */
+const SPECIAL_RANGES: Record<string, Range> = {
+  springShare: [0, 1, 0.01],
+  springMinAltitude: [0, 9500, 10],
+  springBoost: [0, 1500, 10],
+  springLift: [0, 1500, 10],
+  springMaxSpeed: [200, 4000, 10],
+  springRecharge: [0, 20, 0.1],
+  springMinHang: [0, 1, 0.01],
+  deadwoodShare: [0, 1, 0.01],
+  deadwoodMinAltitude: [0, 9500, 10],
+  deadwoodBreakTime: [0.1, 6, 0.05],
+  deadwoodMinHang: [0, 2, 0.01],
+  deadwoodRegrowTime: [0, 30, 0.1],
+  rodCount: [0, 12, 1],
+  rodChargeRate: [0, 1, 0.005],
+  rodAttractRadius: [0, 1000, 5],
+  rodAttractHeight: [0, 2000, 10],
+  rodDischargeEnergy: [0, 200, 1],
+};
+
+/** Special anchor keys that decide which anchors are special; changing one re-marks them. */
+const SPECIAL_PLACEMENT_KEYS = new Set(['springShare', 'springMinAltitude', 'deadwoodShare', 'deadwoodMinAltitude', 'rodCount']);
+
+/** Flow combo (abilities.config), read live. */
+const COMBO_RANGES: Record<string, Range> = {
+  linkTimeout: [0.5, 15, 0.1],
+  minLinks: [1, 10, 1],
+  newKindStep: [0, 2, 0.05],
+  repeatStep: [0, 1, 0.01],
+  maxMultiplier: [1, 20, 0.5],
+  swingPoints: [0, 200, 1],
+  thermalPoints: [0, 200, 1],
+  dashPoints: [0, 200, 1],
+  springPoints: [0, 200, 1],
+  deadwoodPoints: [0, 200, 1],
+  rodPoints: [0, 300, 1],
+  thermalLinkLift: [0, 1500, 5],
+  thermalRearmLift: [0, 500, 5],
+  thermalRearmTime: [0, 5, 0.05],
 };
 
 /** render.config sections with their own DevPanel folder instead of Render style. */
@@ -488,6 +545,19 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     streakLength: [0, 6, 0.05],
     streakWave: [0, 60, 1],
   },
+  specialAnchorView: {
+    springRadius: [1, 40, 0.5], // the size reference for zoomed-out scaling: never 0
+    minScreenRadius: [0, 30, 0.5],
+    rodPetals: [0, 16, 1],
+    rodArcs: [0, 12, 1],
+    springCoils: [0.5, 8, 0.5],
+    deadwoodGhostAlpha: ALPHA,
+    rodGlowAlpha: ALPHA,
+  },
+  comboHud: {
+    trackAlpha: ALPHA,
+    totalAlpha: ALPHA,
+  },
   updraftView: {
     alpha: ALPHA,
     streaks: [0, 24, 1],
@@ -622,6 +692,7 @@ export class DevPanel {
     this.buildJuice();
     this.buildDash();
     this.buildClimb();
+    this.buildFlow();
     this.buildWeatherAndAudio();
     this.buildTree();
     this.buildPalette();
@@ -692,6 +763,8 @@ export class DevPanel {
     f.addBinding(this.stats, 'weather', { ...ro });
     f.addBinding(this.stats, 'climb', { ...ro });
     f.addBinding(this.stats, 'airflow', { ...ro });
+    f.addBinding(this.stats, 'flow', { ...ro, label: 'flow combo' });
+    f.addBinding(this.stats, 'specials', { ...ro, label: 'special anchors' });
   }
 
   /** The values asked for most while tuning the swing, at the top of the panel. */
@@ -857,6 +930,17 @@ export class DevPanel {
     f.addBinding(this.config.world.summit, 'offset', { label: 'summit offset', min: -1500, max: 300, step: 10 }).on('change', () =>
       this.hooks.onSeedsChanged(),
     );
+  }
+
+  /** Special anchors (world.config) and the flow combo they feed (abilities.config). */
+  private buildFlow(): void {
+    const f = this.pane.addFolder({ title: 'Flow · special anchors & combo', expanded: false });
+    f.addButton({ title: 'Charge all copper blossoms' }).on('click', () => this.hooks.onChargeRods());
+    // Only placement re-marks the anchors (and resets them); behaviour values are read live.
+    bindValues(f.addFolder({ title: 'special anchors · world.config', expanded: false }), this.config.world.specialAnchors, SPECIAL_RANGES, (key) => {
+      if (SPECIAL_PLACEMENT_KEYS.has(key)) this.hooks.onSpecialsChanged();
+    });
+    bindValues(f.addFolder({ title: 'combo · abilities.config', expanded: false }), this.config.abilities.combo, COMBO_RANGES, noop);
   }
 
   /** Preview any altitude and weather without climbing (top of the panel, open by default). */

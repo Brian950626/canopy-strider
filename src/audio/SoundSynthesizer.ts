@@ -48,6 +48,9 @@ const MAX_ATTACK_FRACTION = 0.5;
 const STOP_TAIL_SECONDS = 0.01;
 const MAX_PAN = 1;
 const SEMITONES_PER_OCTAVE = 12;
+const CENTS_PER_SEMITONE = 100;
+/** Hard upper bound on arpeggio note count to guard against extreme DevPanel values. */
+const MAX_ARPEGGIO_NOTES = 16;
 
 // Paul Kellet's -3 dB/octave pink-noise IIR filter coefficients (fixed DSP math).
 const PK_B0_POLE = 0.99886;
@@ -168,7 +171,7 @@ function transposeFrequency(baseHz: number, semitones: number): number {
 export function chimeFrequency(
   count: number,
   _total: number,
-  settings: AudioConfig['chime'],
+  settings: Pick<AudioConfig['chime'], 'baseFrequency' | 'scaleSemitones'>,
 ): number {
   const safeCount = Number.isFinite(count) && count >= 1 ? Math.floor(count) : 1;
   const scale = settings.scaleSemitones;
@@ -196,6 +199,8 @@ export class SoundSynthesizer {
   private readonly sfxRng: SeededRandom;
   /** When the last seed chime started: seeds collected together ring once, not in a pile-up. */
   private lastChime = -Infinity;
+  /** When the last combo link note started: simultaneous links stay legible. */
+  private lastComboLink = -Infinity;
 
   constructor(
     private readonly settings: AudioConfig,
@@ -591,6 +596,475 @@ export class SoundSynthesizer {
     });
   }
 
+  /** Dry woody creak: short bandpassed noise ticks with rising centre frequency. */
+  playDeadwoodCreak(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.deadwoodCreak;
+    const peak = this.clampGain(s.gain);
+    if (peak <= MIN_EXP_GAIN) return;
+
+    const now = ctx.currentTime;
+    const tickCount = Math.min(s.tickDelays.length, s.tickFrequencies.length);
+    const dur = this.safeDuration(s.tickDuration);
+    const q = this.clampQ(s.q);
+
+    for (let i = 0; i < tickCount; i++) {
+      const startTime = now + this.safeDelay(s.tickDelays[i]);
+      const noise = this.createNoiseSource(ctx, this.noiseBuffer);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(this.clampFreq(ctx, s.tickFrequencies[i]), startTime);
+      filter.Q.setValueAtTime(q, startTime);
+
+      const tickGain = ctx.createGain();
+      const stopAt = this.scheduleEnvelope(tickGain.gain, startTime, peak, s.tickAttack, dur);
+
+      noise.connect(filter);
+      filter.connect(tickGain);
+      tickGain.connect(this.masterGain);
+      this.disconnectOnEnded(noise, [noise, filter, tickGain]);
+      noise.start(startTime, this.nextNoiseOffset(this.noiseBuffer));
+      noise.stop(stopAt);
+    }
+  }
+
+  /** Sharp highpassed crack plus low woody sine thunk; louder when `holding` is true. */
+  playDeadwoodSnap(holding: boolean): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.deadwoodSnap;
+    const now = ctx.currentTime;
+    const scale = holding
+      ? Number.isFinite(s.holdingGainScale)
+        ? Math.max(0, s.holdingGainScale)
+        : 0
+      : 1;
+
+    const crackPeak = this.clampGain(s.crackGain * scale);
+    if (crackPeak > MIN_EXP_GAIN) {
+      const crackDur = this.safeDuration(s.crackDuration);
+      const noise = this.createNoiseSource(ctx, this.noiseBuffer);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'highpass';
+      filter.frequency.setValueAtTime(this.clampFreq(ctx, s.crackFrequency), now);
+      filter.Q.setValueAtTime(this.clampQ(s.crackQ), now);
+
+      const crackGain = ctx.createGain();
+      const stopAt = this.scheduleEnvelope(crackGain.gain, now, crackPeak, s.crackAttack, crackDur);
+
+      noise.connect(filter);
+      filter.connect(crackGain);
+      crackGain.connect(this.masterGain);
+      this.disconnectOnEnded(noise, [noise, filter, crackGain]);
+      noise.start(now, this.nextNoiseOffset(this.noiseBuffer));
+      noise.stop(stopAt);
+    }
+
+    const thunkPeak = this.clampGain(s.thunkGain * scale);
+    if (thunkPeak > MIN_EXP_GAIN) {
+      const thunkDur = this.safeDuration(s.thunkDuration);
+      const dropDur = this.clampedSpan(s.thunkDropDuration, thunkDur);
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(this.clampFreq(ctx, s.thunkStartFreq), now);
+      osc.frequency.exponentialRampToValueAtTime(
+        this.clampFreq(ctx, s.thunkEndFreq),
+        now + dropDur,
+      );
+
+      const thunkGain = ctx.createGain();
+      const stopAt = this.scheduleEnvelope(thunkGain.gain, now, thunkPeak, s.thunkAttack, thunkDur);
+
+      osc.connect(thunkGain);
+      thunkGain.connect(this.masterGain);
+      this.disconnectOnEnded(osc, [osc, thunkGain]);
+      osc.start(now);
+      osc.stop(stopAt);
+    }
+  }
+
+  /** Springy upward pitch-sweeping boing with vibrato LFO, gain scaled by launch `speed`. */
+  playSpringLaunch(speed: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.springLaunch;
+    const minSpeed = Number.isFinite(s.minSpeed) ? s.minSpeed : 0;
+    const maxSpeed = Number.isFinite(s.maxSpeed) ? s.maxSpeed : minSpeed;
+    const span = maxSpeed - minSpeed;
+    const t =
+      speed === Infinity
+        ? 1
+        : !Number.isFinite(speed)
+          ? 0
+          : span > 0
+            ? clamp((speed - minSpeed) / span, 0, 1)
+            : speed >= minSpeed
+              ? 1
+              : 0;
+    const minGain = this.clampGain(s.minGain);
+    const maxGain = Math.max(minGain, this.clampGain(s.maxGain));
+    const peak = this.clampGain(lerp(minGain, maxGain, t));
+    if (peak <= MIN_EXP_GAIN) return;
+
+    const now = ctx.currentTime;
+    const dur = this.safeDuration(s.duration);
+    const sweepDur = this.clampedSpan(s.sweepDuration, dur);
+
+    const carrier = ctx.createOscillator();
+    carrier.type = 'triangle';
+    carrier.frequency.setValueAtTime(this.clampFreq(ctx, s.startFreq), now);
+    carrier.frequency.exponentialRampToValueAtTime(
+      this.clampFreq(ctx, s.endFreq),
+      now + sweepDur,
+    );
+
+    const voiceGain = ctx.createGain();
+    const stopAt = this.scheduleEnvelope(voiceGain.gain, now, peak, s.attack, dur);
+
+    carrier.connect(voiceGain);
+    voiceGain.connect(this.masterGain);
+    this.disconnectOnEnded(carrier, [carrier, voiceGain]);
+
+    const vibDepth = Number.isFinite(s.vibratoDepth) ? clamp(s.vibratoDepth, 0, MAX_FREQUENCY) : 0;
+    if (vibDepth > MIN_EXP_GAIN) {
+      const vibDur = this.clampedSpan(s.vibratoDecay, dur);
+      const lfo = ctx.createOscillator();
+      lfo.type = 'sine';
+      lfo.frequency.setValueAtTime(this.clampFreq(ctx, s.vibratoFreq), now);
+
+      const lfoGain = ctx.createGain();
+      lfoGain.gain.setValueAtTime(vibDepth, now);
+      lfoGain.gain.exponentialRampToValueAtTime(MIN_EXP_GAIN, now + vibDur);
+
+      const lfoStop = Math.min(stopAt, now + vibDur + STOP_TAIL_SECONDS);
+      lfo.connect(lfoGain);
+      lfoGain.connect(carrier.frequency);
+      this.disconnectOnEnded(lfo, [lfo, lfoGain]);
+      lfo.start(now);
+      lfo.stop(lfoStop);
+    }
+
+    carrier.start(now);
+    carrier.stop(stopAt);
+  }
+
+  /** Soft electric ping (short high-index FM bell) followed by a faint buzzing tail. */
+  playRodCharged(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.rodCharged;
+    const now = ctx.currentTime;
+
+    this.playFmBell(ctx, this.masterGain, now, s.pingFrequency, {
+      modulatorRatio: s.modulatorRatio,
+      modulatorIndex: s.modulatorIndex,
+      modulatorDecay: s.modulatorDecay,
+      attack: s.pingAttack,
+      decay: s.pingDecay,
+      gain: s.pingGain,
+    });
+
+    const buzzPeak = this.clampGain(s.buzzGain);
+    if (buzzPeak > MIN_EXP_GAIN) {
+      const buzzStart = now + this.safeDelay(s.buzzDelay);
+      const buzzDur = this.safeDuration(s.buzzDuration);
+      const buzzOsc = ctx.createOscillator();
+      buzzOsc.type = 'sawtooth';
+      buzzOsc.frequency.setValueAtTime(this.clampFreq(ctx, s.buzzFrequency), buzzStart);
+
+      const buzzFilter = ctx.createBiquadFilter();
+      buzzFilter.type = 'bandpass';
+      buzzFilter.frequency.setValueAtTime(this.clampFreq(ctx, s.buzzFilterFreq), buzzStart);
+      buzzFilter.Q.setValueAtTime(this.clampQ(s.buzzFilterQ), buzzStart);
+
+      const buzzGain = ctx.createGain();
+      const buzzStop = this.scheduleEnvelope(
+        buzzGain.gain,
+        buzzStart,
+        buzzPeak,
+        s.buzzAttack,
+        buzzDur,
+      );
+
+      buzzOsc.connect(buzzFilter);
+      buzzFilter.connect(buzzGain);
+      buzzGain.connect(this.masterGain);
+      this.disconnectOnEnded(buzzOsc, [buzzOsc, buzzFilter, buzzGain]);
+      buzzOsc.start(buzzStart);
+      buzzOsc.stop(buzzStop);
+    }
+  }
+
+  /** Electric zap: bandpassed sawtooth burst with fast amplitude tremolo plus noise crackle. */
+  playRodZap(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.rodZap;
+    const now = ctx.currentTime;
+
+    const zapPeak = this.clampGain(s.zapGain);
+    if (zapPeak > MIN_EXP_GAIN) {
+      const dur = this.safeDuration(s.duration);
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(this.clampFreq(ctx, s.startFreq), now);
+      osc.frequency.exponentialRampToValueAtTime(this.clampFreq(ctx, s.endFreq), now + dur);
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.setValueAtTime(this.clampQ(s.filterQ), now);
+      filter.frequency.setValueAtTime(this.clampFreq(ctx, s.filterStartFreq), now);
+      filter.frequency.exponentialRampToValueAtTime(
+        this.clampFreq(ctx, s.filterEndFreq),
+        now + dur,
+      );
+
+      const envGain = ctx.createGain();
+      const zapStop = this.scheduleEnvelope(envGain.gain, now, zapPeak, s.attack, dur);
+
+      const tremDepth = Number.isFinite(s.tremoloDepth) ? clamp(s.tremoloDepth, 0, MAX_GAIN) : 0;
+      if (tremDepth > MIN_EXP_GAIN) {
+        const halfDepth = tremDepth / 2;
+        const tremGain = ctx.createGain();
+        tremGain.gain.setValueAtTime(1 - halfDepth, now);
+
+        const tremLfo = ctx.createOscillator();
+        tremLfo.type = 'sine';
+        tremLfo.frequency.setValueAtTime(this.clampFreq(ctx, s.tremoloFreq), now);
+
+        const tremDepthGain = ctx.createGain();
+        tremDepthGain.gain.setValueAtTime(halfDepth, now);
+
+        tremLfo.connect(tremDepthGain);
+        tremDepthGain.connect(tremGain.gain);
+        this.disconnectOnEnded(tremLfo, [tremLfo, tremDepthGain]);
+        tremLfo.start(now);
+        tremLfo.stop(zapStop);
+
+        osc.connect(filter);
+        filter.connect(tremGain);
+        tremGain.connect(envGain);
+        envGain.connect(this.masterGain);
+        this.disconnectOnEnded(osc, [osc, filter, tremGain, envGain]);
+      } else {
+        osc.connect(filter);
+        filter.connect(envGain);
+        envGain.connect(this.masterGain);
+        this.disconnectOnEnded(osc, [osc, filter, envGain]);
+      }
+
+      osc.start(now);
+      osc.stop(zapStop);
+    }
+
+    const cracklePeak = this.clampGain(s.crackleGain);
+    if (cracklePeak > MIN_EXP_GAIN) {
+      const crackleDur = this.safeDuration(s.crackleDuration);
+      const noise = this.createNoiseSource(ctx, this.noiseBuffer);
+      const crackleFilter = ctx.createBiquadFilter();
+      crackleFilter.type = 'bandpass';
+      crackleFilter.frequency.setValueAtTime(this.clampFreq(ctx, s.crackleFrequency), now);
+      crackleFilter.Q.setValueAtTime(this.clampQ(s.crackleQ), now);
+
+      const crackleGain = ctx.createGain();
+      const crackleStop = this.scheduleEnvelope(
+        crackleGain.gain,
+        now,
+        cracklePeak,
+        s.crackleAttack,
+        crackleDur,
+      );
+
+      noise.connect(crackleFilter);
+      crackleFilter.connect(crackleGain);
+      crackleGain.connect(this.masterGain);
+      this.disconnectOnEnded(noise, [noise, crackleFilter, crackleGain]);
+      noise.start(now, this.nextNoiseOffset(this.noiseBuffer));
+      noise.stop(crackleStop);
+    }
+  }
+
+  /** Bright rising filtered zap sweep followed by an FM bell chime on rod discharge. */
+  playRodDischarge(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.rodDischarge;
+    const now = ctx.currentTime;
+
+    const sweepPeak = this.clampGain(s.sweepGain);
+    if (sweepPeak > MIN_EXP_GAIN) {
+      const sweepDur = this.safeDuration(s.sweepDuration);
+      const osc = ctx.createOscillator();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(this.clampFreq(ctx, s.sweepOscFreq), now);
+      osc.frequency.exponentialRampToValueAtTime(
+        this.clampFreq(ctx, s.sweepOscEndFreq),
+        now + sweepDur,
+      );
+
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.Q.setValueAtTime(this.clampQ(s.sweepFilterQ), now);
+      filter.frequency.setValueAtTime(this.clampFreq(ctx, s.sweepFilterStartFreq), now);
+      filter.frequency.exponentialRampToValueAtTime(
+        this.clampFreq(ctx, s.sweepFilterEndFreq),
+        now + sweepDur,
+      );
+
+      const sweepGain = ctx.createGain();
+      const stopAt = this.scheduleEnvelope(sweepGain.gain, now, sweepPeak, s.sweepAttack, sweepDur);
+
+      osc.connect(filter);
+      filter.connect(sweepGain);
+      sweepGain.connect(this.masterGain);
+      this.disconnectOnEnded(osc, [osc, filter, sweepGain]);
+      osc.start(now);
+      osc.stop(stopAt);
+    }
+
+    const chimeStart = now + this.safeDelay(s.chimeDelay);
+    this.playFmBell(ctx, this.masterGain, chimeStart, s.chimeFrequency, {
+      modulatorRatio: s.modulatorRatio,
+      modulatorIndex: s.modulatorIndex,
+      modulatorDecay: s.modulatorDecay,
+      attack: s.chimeAttack,
+      decay: s.chimeDecay,
+      gain: s.chimeGain,
+    });
+  }
+
+  /** Short plucked pentatonic FM note rising with `links`, throttled by `minInterval`. */
+  playComboLink(links: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.comboLink;
+    const now = ctx.currentTime;
+    const minInterval = Number.isFinite(s.minInterval) ? Math.max(s.minInterval, 0) : 0;
+    if (now - this.lastComboLink < minInterval) return;
+    this.lastComboLink = now;
+
+    const freq = chimeFrequency(links, 1, s);
+    this.playFmBell(ctx, this.masterGain, now, freq, {
+      modulatorRatio: s.modulatorRatio,
+      modulatorIndex: s.modulatorIndex,
+      modulatorDecay: s.modulatorDecay,
+      attack: s.attack,
+      decay: s.decay,
+      gain: s.gain,
+    });
+  }
+
+  /** Rising FM bell arpeggio scaling note count with `multiplier`, over a soft noise swell. */
+  playComboBank(multiplier: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.comboBank;
+    const now = ctx.currentTime;
+
+    const scale = s.arpeggioSemitones;
+    if (scale.length > 0) {
+      const safeMult = Number.isFinite(multiplier) ? Math.max(0, multiplier) : 1;
+      const baseNotes = Number.isFinite(s.baseNoteCount)
+        ? Math.max(0, Math.floor(s.baseNoteCount))
+        : 0;
+      const maxNotes = Number.isFinite(s.maxNoteCount)
+        ? Math.max(baseNotes, Math.floor(s.maxNoteCount))
+        : baseNotes;
+      const cappedMax = Math.min(maxNotes, MAX_ARPEGGIO_NOTES);
+      const multStep =
+        Number.isFinite(s.multiplierStep) && s.multiplierStep > 0 ? s.multiplierStep : 1;
+      const extraNotes = safeMult > 1 ? Math.floor((safeMult - 1) / multStep) : 0;
+      const noteCount = clamp(baseNotes + extraNotes, 0, cappedMax);
+      const stepTime = this.safeDelay(s.stepTime);
+
+      for (let i = 0; i < noteCount; i++) {
+        const idx = i % scale.length;
+        const octaves = Math.floor(i / scale.length);
+        const semi = Number.isFinite(scale[idx]) ? scale[idx] : 0;
+        const freq = transposeFrequency(s.baseFrequency, octaves * SEMITONES_PER_OCTAVE + semi);
+        this.playFmBell(ctx, this.masterGain, now + i * stepTime, freq, {
+          modulatorRatio: s.modulatorRatio,
+          modulatorIndex: s.modulatorIndex,
+          modulatorDecay: s.modulatorDecay,
+          attack: s.attack,
+          decay: s.decay,
+          gain: s.gain,
+        });
+      }
+    }
+
+    this.playNoiseSwell(ctx, this.masterGain, this.noiseBuffer, now, {
+      startFrequency: s.swellStartFreq,
+      endFrequency: s.swellEndFreq,
+      q: s.swellQ,
+      attack: s.swellAttack,
+      duration: s.swellDuration,
+      gain: s.swellGain,
+    });
+  }
+
+  /** Descending detuned two-oscillator tone through a muffled low-pass filter on combo drop. */
+  playComboDrop(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.comboDrop;
+    const peak = this.clampGain(s.gain);
+    if (peak <= MIN_EXP_GAIN) return;
+
+    const now = ctx.currentTime;
+    const dur = this.safeDuration(s.duration);
+    const dropSemis = Number.isFinite(s.dropSemitones) ? Math.abs(s.dropSemitones) : 0;
+    const halfDetuneSemis =
+      (Number.isFinite(s.detuneCents) ? Math.abs(s.detuneCents) : 0) / (2 * CENTS_PER_SEMITONE);
+
+    const osc1 = ctx.createOscillator();
+    osc1.type = 'sawtooth';
+    osc1.frequency.setValueAtTime(
+      this.clampFreq(ctx, transposeFrequency(s.startFreq, -halfDetuneSemis)),
+      now,
+    );
+    osc1.frequency.exponentialRampToValueAtTime(
+      this.clampFreq(ctx, transposeFrequency(s.startFreq, -dropSemis - halfDetuneSemis)),
+      now + dur,
+    );
+
+    const osc2 = ctx.createOscillator();
+    osc2.type = 'sawtooth';
+    osc2.frequency.setValueAtTime(
+      this.clampFreq(ctx, transposeFrequency(s.startFreq, halfDetuneSemis)),
+      now,
+    );
+    osc2.frequency.exponentialRampToValueAtTime(
+      this.clampFreq(ctx, transposeFrequency(s.startFreq, -dropSemis + halfDetuneSemis)),
+      now + dur,
+    );
+
+    const filter = ctx.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.Q.setValueAtTime(this.clampQ(s.filterQ), now);
+    filter.frequency.setValueAtTime(this.clampFreq(ctx, s.filterStartFreq), now);
+    filter.frequency.exponentialRampToValueAtTime(
+      this.clampFreq(ctx, s.filterEndFreq),
+      now + dur,
+    );
+
+    const dropGain = ctx.createGain();
+    const stopAt = this.scheduleEnvelope(dropGain.gain, now, peak, s.attack, dur);
+
+    osc1.connect(filter);
+    osc2.connect(filter);
+    filter.connect(dropGain);
+    dropGain.connect(this.masterGain);
+
+    this.disconnectOnEnded(osc1, [osc1, filter, dropGain]);
+    this.disconnectOnEnded(osc2, [osc2]);
+    osc1.start(now);
+    osc2.start(now);
+    osc1.stop(stopAt);
+    osc2.stop(stopAt);
+  }
+
   /** Subscribe to gameplay events; returns a function that unsubscribes all listeners. */
   connect(bus: EventBus<GameEvents>): () => void {
     const offs = [
@@ -602,6 +1076,17 @@ export class SoundSynthesizer {
       bus.on('seed:collect', (e) => this.playSeedChime(e.count, e.total)),
       bus.on('ability:unlock', () => this.playUnlock()),
       bus.on('run:finish', () => this.playSummit()),
+      bus.on('special:hook', (e) => {
+        if (e.kind === 'deadwood') this.playDeadwoodCreak();
+      }),
+      bus.on('deadwood:snap', (e) => this.playDeadwoodSnap(e.holding)),
+      bus.on('spring:launch', (e) => this.playSpringLaunch(e.speed)),
+      bus.on('rod:charged', () => this.playRodCharged()),
+      bus.on('rod:strike', () => this.playRodZap()),
+      bus.on('rod:discharge', () => this.playRodDischarge()),
+      bus.on('combo:link', (e) => this.playComboLink(e.links)),
+      bus.on('combo:bank', (e) => this.playComboBank(e.multiplier)),
+      bus.on('combo:drop', () => this.playComboDrop()),
     ];
     return () => {
       for (const off of offs) off();

@@ -13,7 +13,7 @@ import type { EventBus } from '../../core/EventBus';
 import type { GameEvents } from '../../core/GameEvents';
 import type { InputReader } from '../../core/InputManager';
 import { lerp, type Vec2, clamp } from '../../core/MathUtils';
-import type { CollisionSystem } from '../../physics/CollisionSystem';
+import { GROUND_ID, type CollisionSystem } from '../../physics/CollisionSystem';
 import { VerletRope } from '../../physics/VerletRope';
 import { CALM_WIND, type WindSampler } from '../../physics/WindField';
 import { pickAnchor, type AnchorPoint } from './Grapple';
@@ -198,6 +198,24 @@ export class PlayerEntity {
     this.ctx.anchors = anchors;
     this.ctx.aimTarget = null;
     this.spawn(this.ctx.body.pos.x, this.feetY);
+  }
+
+  /** Change what the grapple may hook (a dead twig broke or regrew), in place: no respawn. */
+  setAnchors(anchors: readonly AnchorPoint[]): void {
+    this.ctx.anchors = anchors;
+    const aimed = this.ctx.aimTarget;
+    if (aimed && !anchors.includes(aimed)) this.ctx.aimTarget = null;
+  }
+
+  /** Let go of the vine now (its anchor snapped), keeping the velocity; no-op when not swinging. */
+  dropVine(): void {
+    if (this.fsm.current !== 'swinging') return;
+    this.fsm.set(this.ctx.body.supportId === GROUND_ID ? 'grounded' : 'airborne'); // exit clears the anchor
+  }
+
+  /** The air dashes of a fresh air stint (a copper blossom's discharge). */
+  refreshAirDashes(): void {
+    this.ctx.airDashesLeft = airDashAllowance(this.ctx);
   }
 
   /** True while a lightning stun ignores the controls. */

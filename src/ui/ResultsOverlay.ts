@@ -17,6 +17,8 @@ export interface RunResult {
   best: number | null;
   /** DevPanel tools helped: shown as such, never a record. */
   assisted?: boolean;
+  /** Flow combo of the climb: banked total, longest chain (links) and that chain's own score. */
+  flow?: { total: number; bestLinks: number; longestScore: number };
 }
 
 export interface ResultsView {
@@ -30,6 +32,10 @@ export function summarizeRun(r: RunResult): ResultsView {
     ['風之種子', `${r.seeds} / ${r.total}`],
     ['解鎖能力', r.abilities.length > 0 ? r.abilities.join('、') : '—'],
   ];
+  if (r.flow) {
+    rows.push(['風流分數', String(Math.round(r.flow.total))]);
+    rows.push(['最長連段', r.flow.bestLinks > 0 ? `${r.flow.bestLinks} 連（${Math.round(r.flow.longestScore)} 分）` : '—']);
+  }
   const badges: string[] = [];
   if (r.assisted) badges.push('除錯輔助');
   else if (r.total > 0 && r.seeds >= r.total) badges.push('全收集');

@@ -255,5 +255,24 @@
   },
   "summit": {
     "offset": 0
+  },
+  "specialAnchors": {
+    "springShare": 0.1,
+    "springMinAltitude": 400,
+    "springBoost": 420,
+    "springLift": 260,
+    "springMaxSpeed": 1500,
+    "springRecharge": 3,
+    "springMinHang": 0.1,
+    "deadwoodShare": 0.1,
+    "deadwoodMinAltitude": 900,
+    "deadwoodBreakTime": 1.5,
+    "deadwoodMinHang": 0.25,
+    "deadwoodRegrowTime": 4.5,
+    "rodCount": 4,
+    "rodChargeRate": 0.035,
+    "rodAttractRadius": 220,
+    "rodAttractHeight": 320,
+    "rodDischargeEnergy": 100
   }
 }
