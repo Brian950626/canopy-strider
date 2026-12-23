@@ -348,6 +348,20 @@ describe.each(ARCHETYPES)('generateTree (%s)', (id) => {
       }
     });
 
+    it('never droops the lowest droopAfter limbs that grow on a side (20 seeds)', () => {
+      for (const droopAfter of [1, 2]) {
+        for (let seed = 1; seed <= 20; seed++) {
+          // Gaps from the swamp up take out some of the lowest limbs: the next ones count instead.
+          const tree = generateTree(make((c) => ((c.seed = seed), Object.assign(archetypeOf(c).terrain, { droopChance: 1, droopAfter, gapFrom: 0 }))));
+          for (const side of [-1, 1] as const) {
+            const lowest = tree.branches.filter((x) => x.side === side && x.kind !== 'crossbar').slice(0, droopAfter);
+            expect(lowest.map((b) => b.kind), `seed ${seed} side ${side}`).toEqual(Array(droopAfter).fill('limb'));
+          }
+          expect(tree.branches.some((b) => b.kind === 'droop')).toBe(true); // the rest still do
+        }
+      }
+    });
+
     it('can turn every terrain feature off', () => {
       const flat = generateTree(
         make((c) => {
@@ -594,15 +608,28 @@ describe('trunkAt', () => {
   });
 });
 
+describe('the first limbs of a spiral fir', () => {
+  // A droop down there hid the way up: nothing worth hooking on screen for a climber in the swamp.
+  it('rise on both sides (100 seeds)', () => {
+    for (let seed = 1; seed <= 100; seed++) {
+      const { branches } = generateTree(worldConfig((c) => (c.seed = seed), 'spiralFir'));
+      for (const side of [-1, 1] as const) {
+        expect(branches.find((b) => b.side === side && b.kind !== 'crossbar')!.kind, `seed ${seed} side ${side}`).toBe('limb');
+      }
+    }
+  });
+});
+
 describe('the route search keeps up with the real player', () => {
   const DT = 1 / 60;
 
-  // Firs with a droop among their lowest limbs: the next anchor up is out of reach for a climber
-  // standing in the swamp, but not for one that jumps. A search without the jump called them stuck.
+  // Firs that may droop from the lowest limb on (droopAfter 0): the next anchor up is out of reach for
+  // a climber standing in the swamp, but not for one that jumps. A search without the jump called them stuck.
   it.each([15, 36, 39])('spiral fir seed %i: climbs at least as high as one jump and one hook', (seed) => {
     const config = createConfig();
     config.world.archetype = 'spiralFir';
     config.world.seed = seed;
+    config.world.archetypes.spiralFir.terrain.droopAfter = 0;
     const tree = generateTree(config.world);
     const { player: size, grapple } = config.physics;
     const standingReach = grapple.maxRange + size.height / 2;

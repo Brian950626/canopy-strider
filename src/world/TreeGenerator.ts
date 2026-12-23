@@ -304,8 +304,9 @@ function assemble(shapes: Shaped[]): { branches: Branch[]; anchors: Anchor[] } {
 }
 
 /**
- * Limbs out of the trunk on each side, `droopChance` of them drooping. None starts in a gap,
- * and one that would reach into a gap (a point or an anchor) is left out.
+ * Limbs out of the trunk on each side, `droopChance` of them drooping, but never a side's
+ * lowest `droopAfter`. None starts in a gap, and one that would reach into a gap (a point or
+ * an anchor) is left out.
  */
 function growLimbs(
   b: BranchConfig,
@@ -350,12 +351,14 @@ function growLimbs(
   }
 
   // Up the tree in order: a droop sits lower than its slot, so two in a row (one per side)
-  // would leave a band with no rung on either side; the second grows up instead.
+  // would leave a band with no rung on either side; the second grows up instead. So do the
+  // lowest `droopAfter` of each side, the first rungs a climber sees from the swamp.
   rolls.sort((p, q) => p.altitude - q.altitude || p.side - q.side);
   let lastDroop = false;
   for (const wanted of rolls) {
     if (inGap(gaps, wanted.altitude)) continue;
-    const roll: BranchRoll = wanted.droop && lastDroop ? { ...wanted, droop: false, angle: wanted.riseAngle } : wanted;
+    const rise = lastDroop || out.filter((s) => s.side === wanted.side).length < t.droopAfter;
+    const roll: BranchRoll = wanted.droop && rise ? { ...wanted, droop: false, angle: wanted.riseAngle } : wanted;
     const shape = shapeBranch(b, profile, groundY, roll);
     if (!shape) continue;
     const reachesIn = [...shape.points, ...shape.anchorPoints.map(([, p]) => p)].some((p) => inGap(gaps, groundY - p.y));

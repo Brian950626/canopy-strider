@@ -78,6 +78,7 @@
         "crossbarThickness": 36,
         "crossbarArch": 30,
         "droopChance": 0,
+        "droopAfter": 0,
         "droopMinDeg": -22,
         "droopMaxDeg": -8
       }
@@ -157,6 +158,7 @@
         "crossbarThickness": 24,
         "crossbarArch": 20,
         "droopChance": 0.3,
+        "droopAfter": 1,
         "droopMinDeg": -32,
         "droopMaxDeg": -12
       }
@@ -236,6 +238,7 @@
         "crossbarThickness": 30,
         "crossbarArch": 40,
         "droopChance": 0.15,
+        "droopAfter": 0,
         "droopMinDeg": -24,
         "droopMaxDeg": -8
       }

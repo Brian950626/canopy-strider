@@ -163,6 +163,7 @@ const TERRAIN_RANGES: Record<string, Range> = {
   crossbarThickness: [2, 80, 1],
   crossbarArch: [0, 200, 1],
   droopChance: [0, 1, 0.01],
+  droopAfter: [0, 10, 1], // a side's lowest limbs that never droop
   droopMinDeg: [-60, 0, 1],
   droopMaxDeg: [-60, 0, 1],
 };
