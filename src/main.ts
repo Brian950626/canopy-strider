@@ -4,6 +4,11 @@
  * Wiring only; each system lives in its own module.
  */
 import { Application, Container } from 'pixi.js';
+import assetFiles from 'virtual:asset-files';
+import { AssetLoader } from './assets/AssetLoader';
+import type { AssetFiles } from './assets/AssetManifest';
+import { pictureList, pictureSummary } from './assets/AssetReport';
+import { pixiPictures } from './assets/PixiPictures';
 import { biomeAt, createConfig } from './config';
 import { SoundSynthesizer } from './audio/SoundSynthesizer';
 import { EventBus } from './core/EventBus';
@@ -41,7 +46,7 @@ import { FlowCombo } from './world/FlowCombo';
 import { SpecialAnchors, placeSpecials, type SpecialState } from './world/SpecialAnchors';
 import { SpecialAnchorRenderer } from './rendering/SpecialAnchorRenderer';
 import { ComboHud } from './rendering/ComboHud';
-import { EndlessStream, classicAltitude } from './world/EndlessWorld';
+import { EndlessStream, classicAltitude, speciesAt } from './world/EndlessWorld';
 import { EndlessBiomes } from './world/EndlessBiomes';
 import { EndlessRecords, RecordChase, recordOf, type EndlessBoard, type EndlessRecord } from './world/EndlessRecords';
 import { gameplaySignature } from './world/FairPlay';
@@ -80,9 +85,15 @@ async function bootstrap(): Promise<void> {
   });
   document.body.appendChild(app.canvas);
 
+  // Optional pictures (public/assets/). The game never waits for them: a slot without one is drawn.
+  const assets = new AssetLoader(config.assets, assetFiles, pixiPictures);
+  void assets.load();
+  // Dev server: a picture was added, replaced or deleted (plugins/assetFiles.ts).
+  import.meta.hot?.on('asset-files', (files: AssetFiles) => void assets.setFiles(files));
+
   const world = new Container({ label: 'world' });
   app.stage.addChild(world);
-  const treeStack = new TreeStack(config.render);
+  const treeStack = new TreeStack(config.render, { source: assets, bandsAt: (altitude) => sampleBiome(altitude).bands });
   const playerRenderer = new PlayerRenderer(config.render, config.physics);
   const windRenderer = new WindRenderer(config.render.wind);
   // Back to front: sky and parallax (screen), the world, then weather veil and HUD (screen).
@@ -102,7 +113,7 @@ async function bootstrap(): Promise<void> {
   const paletteAt = (altitude: number) => sampleBiome(altitude).palette;
   /** The classic altitude weather and wind sound follow (endless cycles them). */
   const weatherAltitude = (altitude: number) => (mode === 'endless' ? classicAltitude(altitude, config.world.endless) : altitude);
-  const parallax = new ParallaxBackground(config.render, config.world.seed);
+  const parallax = new ParallaxBackground(config.render, config.world.seed, assets);
   const weatherView = new WeatherRenderer(config.render.weatherView, config.weather);
   app.stage.addChildAt(parallax.view, 0);
   app.stage.addChild(weatherView.screenView);
@@ -453,12 +464,15 @@ async function bootstrap(): Promise<void> {
     flow: '',
     specials: '',
     endless: '',
+    pictures: '',
+    pictureList: '',
     energy: 0,
     dashCooldown: 0,
   };
 
+  const redrawTree = () => treeStack.redraw(stackedChunks(), paletteAt, config.world.ground);
   const redraw = () => {
-    treeStack.redraw(stackedChunks(), paletteAt, config.world.ground);
+    redrawTree();
     playerRenderer.rebuild();
     collision.rebuild(tree, config.world.ground, !stream || stream.hasSwamp);
     stats.branches = tree.branches.length;
@@ -621,6 +635,9 @@ async function bootstrap(): Promise<void> {
   // Panel edits only mark work; it is done once per frame, before the loop ticks.
   let worldDirty = false;
   let visualsDirty = false;
+  /** Changes with the pictures in use. The background takes them every frame, the tree when it is drawn. */
+  const picturesInUse = () => `${assets.mode} ${assets.version}`;
+  let drawnPictures = picturesInUse();
   const devPanel = new DevPanel(config, debug, stats, {
     onWorldChanged: () => (worldDirty = true),
     onVisualsChanged: () => (visualsDirty = true),
@@ -674,6 +691,7 @@ async function bootstrap(): Promise<void> {
       if (stream) worldDirty = true; // a fresh endless world from the swamp
     },
     onTideToggled: () => keepTideChoice(),
+    onReloadPictures: () => void assets.reload(),
     onGoSummit: () => {
       if (stream) return; // endless has no summit
       run.markAssisted();
@@ -685,12 +703,15 @@ async function bootstrap(): Promise<void> {
   });
 
   app.ticker.add((ticker) => {
+    const picturesChanged = picturesInUse() !== drawnPictures;
+    drawnPictures = picturesInUse();
     if (worldDirty) {
       regenerate();
       if (stream) spawnPlayer(); // a new endless world starts from the swamp
       run.markAssisted(); // a tree edited mid-climb is not a fair time
     }
     else if (visualsDirty) redraw();
+    else if (picturesChanged) redrawTree();
     if (visualsDirty) {
       applyMuteStyle();
       hud.applyStyle();
@@ -698,7 +719,11 @@ async function bootstrap(): Promise<void> {
       refreshBands();
     }
     worldDirty = visualsDirty = false;
-    if (devPanel.visible) checkRules(); // the only place the rules can be changed
+    if (devPanel.visible) {
+      checkRules(); // the only place the rules can be changed
+      stats.pictures = pictureSummary(assets);
+      stats.pictureList = pictureList(assets);
+    }
 
     // elapsedMS is raw (not capped by the ticker's minFPS); GameLoop does its own clamping.
     const frameMs = ticker.elapsedMS;
@@ -721,10 +746,13 @@ async function bootstrap(): Promise<void> {
     const simNow = player.time;
     const simDt = Math.max(0, simNow - lastSimTime);
     lastSimTime = simNow;
-    parallax.render(app.screen.width, app.screen.height, renderCamera.x, renderCamera.altitude, sample, simNow);
+    const species = stream ? speciesAt(renderCamera.altitude, config.world) : [{ id: tree.archetype, weight: 1 }];
+    parallax.render(app.screen.width, app.screen.height, renderCamera.x, renderCamera.altitude, sample, simNow, species);
     particles.update(simDt, viewRect, sample.atmosphere, weather.gustTilt(wind, renderCamera.x, centreY, player.time));
     parallax.renderParticles(particles, sample);
     weatherView.render(weather, sample, tree, wind, viewRect, app.screen.width, app.screen.height, player.time, boltTarget);
+    // Fog, rain and drifting particles would only hide the wireframe's lines.
+    weatherView.screenView.visible = parallax.particleView.visible = assets.mode !== 'wireframe';
     updraftView.render(tree.terrain.updrafts, tree.groundY, viewRect, simNow);
     collectibles.step(simDt);
     collectibles.render(seedField.spots, (id) => seedField.isCollected(id), summitPoint, simNow);
@@ -806,10 +834,11 @@ async function bootstrap(): Promise<void> {
     stats.windY = w.y;
     stats.energy = player.energy.value;
     stats.dashCooldown = player.energy.cooldown;
+    assets.releaseRetired(); // last: nothing on the stage shows the replaced pictures any more
   });
 
   // Dev-only handle for automated browser checks (Playwright, Antigravity); not in production builds.
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), specials, combo, world: () => ({ tree, collision }), endless: () => ({ mode, stream, switchMode, tide, records, previousRecord }), treeStack, app } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), specials, combo, world: () => ({ tree, collision }), endless: () => ({ mode, stream, switchMode, tide, records, previousRecord }), treeStack, assets, app } });
 
   // Preview: stand on the branch closest to an altitude (or on the swamp), camera on it.
   function previewAt(altitude: number): void {

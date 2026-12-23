@@ -1,0 +1,168 @@
+{
+  "renderMode": "hybrid",
+  "biomes": {
+    "rootSwamp": {
+      "far": "biomes/root-swamp/far",
+      "mid": "biomes/root-swamp/mid",
+      "atmosphere": "biomes/root-swamp/atmosphere"
+    },
+    "amberFalls": {
+      "far": "biomes/amber-falls/far",
+      "mid": "biomes/amber-falls/mid",
+      "atmosphere": "biomes/amber-falls/atmosphere"
+    },
+    "mistSpruce": {
+      "far": "biomes/mist-spruce/far",
+      "mid": "biomes/mist-spruce/mid",
+      "atmosphere": "biomes/mist-spruce/atmosphere"
+    },
+    "cloudSummit": {
+      "far": "biomes/cloud-summit/far",
+      "mid": "biomes/cloud-summit/mid",
+      "atmosphere": "biomes/cloud-summit/atmosphere"
+    }
+  },
+  "species": {
+    "banyan": {
+      "far": "species/banyan/far",
+      "trunk": "species/banyan/trunk",
+      "canopy": "species/banyan/canopy",
+      "aerialRoot": "species/banyan/aerial-root",
+      "hollow": null,
+      "byBiome": {}
+    },
+    "spiralFir": {
+      "far": "species/spiral-fir/far",
+      "trunk": "species/spiral-fir/trunk",
+      "canopy": "species/spiral-fir/canopy",
+      "aerialRoot": null,
+      "hollow": null,
+      "byBiome": {}
+    },
+    "windHollow": {
+      "far": "species/wind-hollow/far",
+      "trunk": "species/wind-hollow/trunk",
+      "canopy": null,
+      "aerialRoot": null,
+      "hollow": "species/wind-hollow/hollow",
+      "byBiome": {}
+    }
+  },
+  "specs": {
+    "biomes": {
+      "far": {
+        "width": 2048,
+        "height": 1536,
+        "seamless": "x",
+        "transparent": false,
+        "note": "最遠的整片景色，全彩"
+      },
+      "mid": {
+        "width": 2048,
+        "height": 2048,
+        "seamless": "x",
+        "transparent": true,
+        "note": "中景的樹幹與枝葉，全彩；空隙透明，看得到遠景"
+      },
+      "atmosphere": {
+        "width": 2048,
+        "height": 1024,
+        "seamless": "x",
+        "transparent": true,
+        "note": "薄霧、光斑、水氣，半透明；畫在樹的後面，慢慢橫向飄"
+      }
+    },
+    "species": {
+      "far": {
+        "width": 1024,
+        "height": 1024,
+        "seamless": "xy",
+        "transparent": true,
+        "note": "樹種主題的遠景剪影，淺灰階；遊戲依生態帶上色"
+      },
+      "trunk": {
+        "width": 1024,
+        "height": 1024,
+        "seamless": "xy",
+        "transparent": false,
+        "note": "樹皮，淺灰階，平均亮度 70% 以上；顏色和明暗由遊戲疊上"
+      },
+      "canopy": {
+        "width": 512,
+        "height": 512,
+        "seamless": "none",
+        "transparent": true,
+        "note": "淺灰階；古榕是一團置中的葉子，千尋杉是一層三角形針葉，底邊貼齊下緣"
+      },
+      "aerialRoot": {
+        "width": 128,
+        "height": 512,
+        "seamless": "none",
+        "transparent": true,
+        "note": "一條垂下的氣根，淺灰階，頂端貼齊上緣；會依長度上下拉伸"
+      },
+      "hollow": {
+        "width": 256,
+        "height": 512,
+        "seamless": "none",
+        "transparent": true,
+        "note": "深色樹洞加一圈淺灰階樹皮邊，置中，洞口約佔八成"
+      }
+    }
+  },
+  "background": {
+    "far": {
+      "fromDepth": 0,
+      "toDepth": 0.4,
+      "factor": 0.06
+    },
+    "mid": {
+      "fromDepth": 0.4,
+      "toDepth": 1,
+      "factor": 0.25
+    },
+    "atmosphere": {
+      "alpha": 0.8,
+      "factor": 0.1,
+      "driftSpeed": 10
+    },
+    "species": {
+      "depth": 1,
+      "tile": 1400,
+      "alpha": 0.6
+    },
+    "brightness": 0.65,
+    "haze": 0.35
+  },
+  "tree": {
+    "trunkTile": {
+      "banyan": 512,
+      "spiralFir": 256,
+      "windHollow": 420
+    },
+    "trunkAlpha": 1,
+    "canopyScale": 1.2,
+    "canopyTint": 1,
+    "tierScale": 1.1,
+    "rootWidth": 34,
+    "rootTint": 1,
+    "hollowScale": 1.25,
+    "hollowTint": 1
+  },
+  "foreground": {
+    "edgeWidth": 3,
+    "edgeLight": 0.7,
+    "edgeAlpha": 0.95,
+    "outlineWidth": 2.5,
+    "outlineDark": 0.8,
+    "outlineAlpha": 0.9
+  },
+  "wireframe": {
+    "collision": "#5dff9b",
+    "shape": "#6aa9ff",
+    "picture": "#ffb84d",
+    "collisionWidth": 3,
+    "shapeWidth": 1.5,
+    "alpha": 0.9
+  }
+}

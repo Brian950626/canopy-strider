@@ -82,6 +82,25 @@ export function chunkArchetype(index: number, world: Pick<WorldConfig, 'archetyp
   return ids[(start + Math.max(index, 0)) % ids.length]!;
 }
 
+/** A species' part in the view around an altitude; the weights (0..1) add up to 1. */
+export interface SpeciesShare {
+  id: ArchetypeId;
+  weight: number;
+}
+
+/** The species around an altitude: the chunk's own, crossfading over seamBlend at a seam as the biomes do. */
+export function speciesAt(altitude: number, world: Pick<WorldConfig, 'archetype' | 'archetypes' | 'endless'>): SpeciesShare[] {
+  const e = world.endless;
+  const half = Math.max(e.seamBlend, 0) / 2;
+  const k = chunkIndexAt(altitude + half, e); // the chunk here, or the one whose seam is near
+  const t = half > 0 && k >= 1 ? (altitude - (chunkBase(k, e) - half)) / (2 * half) : 1;
+  if (t >= 1) return [{ id: chunkArchetype(k, world), weight: 1 }];
+  return [
+    { id: chunkArchetype(k - 1, world), weight: 1 - t },
+    { id: chunkArchetype(k, world), weight: t },
+  ];
+}
+
 /** Tree seed of chunk `index`: the world seed itself for chunk 0 (the classic tree). */
 export function chunkSeed(seed: number, index: number): number {
   return index <= 0 ? seed : (Math.imul(seed ^ 0x5bd1e995, 0x01000193) ^ Math.imul(index, 0x9e3779b1)) >>> 0;

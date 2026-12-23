@@ -6,14 +6,27 @@
  * god-ray intensity, particle densities) at that altitude. Inside a band everything is that
  * band's; across each band edge it blends linearly over `blendHeight` px centred on the
  * edge, so climbing (or a camera move) changes the world smoothly, never in a jump.
+ * `bands` says which band's pictures belong there, for what share, and how far through it is.
  * The config is read on every call, so DevPanel edits show at once.
  */
 import type { BiomeConfig, BiomesConfig } from '../config';
 import { lerpColor, parseHex } from '../core/Color';
-import { lerp } from '../core/MathUtils';
+import { clamp, lerp } from '../core/MathUtils';
 
 export type BiomePaletteKey = keyof BiomeConfig['palette'];
 export type Atmosphere = BiomeConfig['atmosphere'];
+
+/** A band's part in a sample. */
+export interface BandShare {
+  /** Its id in biomes.config.json. */
+  id: string;
+  /** 0..1; the shares of a sample add up to 1. */
+  weight: number;
+  /** Px of altitude it is in view, from the start of its fade in to the end of its fade out. */
+  span: number;
+  /** 0..1 through that span. */
+  progress: number;
+}
 
 export interface BiomeSample {
   /** Band that contains the altitude. */
@@ -23,6 +36,13 @@ export interface BiomeSample {
   blend: number;
   palette: Record<BiomePaletteKey, number>;
   atmosphere: Atmosphere;
+  /** The bands this sample mixes, the lower one first. */
+  bands: BandShare[];
+}
+
+/** The band with the largest share: the one a view shows most of. */
+export function mainBand(bands: readonly BandShare[]): BandShare {
+  return bands.reduce((a, b) => (b.weight > a.weight ? b : a));
 }
 
 export class BiomeManager {
@@ -63,6 +83,17 @@ export class BiomeManager {
     for (const key of Object.keys(current.atmosphere) as (keyof Atmosphere)[]) {
       atmosphere[key] = lerp(lower.atmosphere[key], upper.atmosphere[key], t);
     }
-    return { index: i, name: current.name, blend: lower === upper ? 0 : t, palette, atmosphere };
+    const share = (k: number, weight: number): BandShare => {
+      const from = list[k]!.fromAltitude;
+      const start = k > 0 ? from - edgeHalf(k - 1) : from;
+      // Nothing is above the top band: it counts as high as the one below it.
+      const below = k > 0 ? from - list[k - 1]!.fromAltitude : 0;
+      const end = k + 1 < list.length ? from + width(k) + edgeHalf(k) : from + below + half;
+      const span = Math.max(end - start, 1);
+      return { id: list[k]!.id, weight, span, progress: clamp((altitude - start) / span, 0, 1) };
+    };
+    const at = list.indexOf(lower);
+    const bands = lower === upper ? [share(at, 1)] : [share(at, 1 - t), share(at + 1, t)];
+    return { index: i, name: current.name, blend: lower === upper ? 0 : t, palette, atmosphere, bands };
   }
 }

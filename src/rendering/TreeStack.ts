@@ -7,6 +7,7 @@
 import { Container } from 'pixi.js';
 import type { GroundConfig, RenderConfig } from '../config';
 import type { TreeData } from '../world/TreeGenerator';
+import type { TreePictureSource } from './TreePictures';
 import { TreeRenderer, type PaletteAt } from './TreeRenderer';
 
 export interface StackedChunk {
@@ -26,7 +27,11 @@ export class TreeStack {
   private hidden: ReadonlySet<number> = new Set();
   private anchorsVisible = true;
 
-  constructor(private readonly style: RenderConfig) {}
+  /** Without `pictures` every chunk is drawn. */
+  constructor(
+    private readonly style: RenderConfig,
+    private readonly pictures: TreePictureSource | null = null,
+  ) {}
 
   /** Chunk indices drawn, bottom first. */
   get indices(): number[] {
@@ -42,7 +47,7 @@ export class TreeStack {
     const wanted = new Set(chunks.map((c) => c.index));
     for (const [index, layer] of this.layers) {
       if (wanted.has(index)) continue;
-      layer.renderer.view.destroy({ children: true });
+      layer.renderer.destroy();
       this.layers.delete(index);
     }
     for (const c of chunks) if (!this.layers.has(c.index)) this.add(c, paletteAt, ground);
@@ -51,7 +56,7 @@ export class TreeStack {
 
   /** Redraw every chunk (colours, style or a regenerated tree). */
   redraw(chunks: readonly StackedChunk[], paletteAt: PaletteAt, ground: GroundConfig): void {
-    for (const layer of this.layers.values()) layer.renderer.view.destroy({ children: true });
+    for (const layer of this.layers.values()) layer.renderer.destroy();
     this.layers.clear();
     this.sync(chunks, paletteAt, ground);
   }
@@ -72,7 +77,7 @@ export class TreeStack {
   }
 
   private add(c: StackedChunk, paletteAt: PaletteAt, ground: GroundConfig): void {
-    const renderer = new TreeRenderer(this.style);
+    const renderer = new TreeRenderer(this.style, this.pictures);
     renderer.setZoom(this.zoom);
     renderer.setHiddenAnchors(this.hidden);
     renderer.showAnchors = this.anchorsVisible;

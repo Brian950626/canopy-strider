@@ -40,5 +40,6 @@ function mix(a: BiomeSample, b: BiomeSample, t: number): BiomeSample {
   const atmosphere = {} as Atmosphere;
   for (const key of Object.keys(a.atmosphere) as (keyof Atmosphere)[]) atmosphere[key] = lerp(a.atmosphere[key], b.atmosphere[key], t);
   const near = t < 0.5 ? a : b;
-  return { index: near.index, name: near.name, blend: t, palette, atmosphere };
+  const bands = [...a.bands.map((s) => ({ ...s, weight: s.weight * (1 - t) })), ...b.bands.map((s) => ({ ...s, weight: s.weight * t }))];
+  return { index: near.index, name: near.name, blend: t, palette, atmosphere, bands };
 }

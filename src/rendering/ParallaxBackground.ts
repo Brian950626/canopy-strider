@@ -1,5 +1,5 @@
 /**
- * Background of the greatwood, all procedural:
+ * Background of the greatwood, all procedural unless there are pictures for it:
  * - sky in the biome's background colour;
  * - 5 parallax layers of distant giant trunks with foliage clumps. Each layer's tile is drawn
  *   once in white and tiled with shared GraphicsContexts; every frame only its tint (between
@@ -7,14 +7,19 @@
  * - god rays: slanted additive light shafts that sway slowly, brightness per biome;
  * - ambient particles (AmbientParticles) drawn in world space: fireflies, petals, spores,
  *   cloud puffs, in the biome's particle colour.
+ * Pictures (BackdropPictures), where there are any, take the place of the silhouettes at their
+ * depth. In wireframe mode only the sky is left, so the outlines in front of it are easy to see.
  * `view` goes behind the world (screen space); `particleView` goes inside the world.
  */
 import { Container, Graphics, GraphicsContext } from 'pixi.js';
+import type { PictureSource } from '../assets/AssetLoader';
 import type { RenderConfig } from '../config';
 import { lerpColor } from '../core/Color';
 import { SeededRandom } from '../core/SeededRandom';
 import type { BiomeSample } from '../world/BiomeManager';
+import type { SpeciesShare } from '../world/EndlessWorld';
 import type { AmbientParticles } from './AmbientParticles';
+import { BackdropPictures } from './BackdropPictures';
 
 interface Layer {
   context: GraphicsContext;
@@ -37,14 +42,19 @@ export class ParallaxBackground {
   private readonly sky = new Graphics({ label: 'sky' });
   private readonly layerRoot = new Container({ label: 'silhouettes' });
   private readonly rays = new Graphics({ label: 'god-rays' });
+  private readonly backdrop: BackdropPictures | null;
   private layers: Layer[] = [];
 
   constructor(
     private readonly style: RenderConfig,
     private seed: number,
+    private readonly pictures: PictureSource | null = null,
   ) {
     this.rays.blendMode = 'add';
-    this.view.addChild(this.sky, this.layerRoot, this.rays);
+    this.backdrop = pictures && new BackdropPictures(pictures);
+    this.view.addChild(this.sky, this.layerRoot);
+    if (this.backdrop) this.view.addChild(this.backdrop.atmosphere, this.backdrop.veil);
+    this.view.addChild(this.rays);
     this.rebuild();
   }
 
@@ -78,28 +88,52 @@ export class ParallaxBackground {
         }
       }
       const root = new Container({ label: `silhouette-layer-${i}` });
-      this.layerRoot.addChild(root);
       this.layers.push({ context, root, tiles: [], depth });
     }
+    // Far to near; a picture layer goes in front of the silhouettes at its own depth.
+    const views = [...this.layers.map((l) => ({ depth: l.depth, view: l.root })), ...(this.backdrop?.planes ?? [])];
+    this.layerRoot.removeChildren();
+    for (const { view } of views.sort((a, b) => a.depth - b.depth)) this.layerRoot.addChild(view);
   }
 
-  render(screenW: number, screenH: number, camX: number, camAltitude: number, sample: BiomeSample, time: number): void {
+  /** `species`: the trees around the camera, for the pictures of their theme. */
+  render(
+    screenW: number,
+    screenH: number,
+    camX: number,
+    camAltitude: number,
+    sample: BiomeSample,
+    time: number,
+    species: readonly SpeciesShare[] = [],
+  ): void {
     const p = this.style.parallax;
     const pal = sample.palette;
     this.sky.clear().rect(0, 0, screenW, screenH).fill(pal.background);
+    const wireframe = this.pictures?.mode === 'wireframe';
+    this.layerRoot.visible = this.rays.visible = !wireframe;
+
+    /** Scroll speed and colour of a silhouette at `depth`. */
+    const lookAt = (depth: number) => ({
+      factor: p.factorFar + (p.factorNear - p.factorFar) * depth,
+      tint: lerpColor(lerpColor(pal.farSilhouette, pal.nearSilhouette, depth), pal.background, p.fogMix * (1 - depth)),
+    });
+    if (this.backdrop && this.pictures) {
+      const speciesLook = lookAt(this.pictures.config.background.species.depth);
+      this.backdrop.render({ screenW, screenH, camX, camAltitude, time, sample, species, speciesLook });
+    }
 
     const { width: tileW, height: tileH } = tileSize(p);
     const cols = Math.ceil(Math.max(screenW, 0) / tileW) + 1;
     const rows = Math.ceil(Math.max(screenH, 0) / tileH) + 1;
     for (const layer of this.layers) {
+      layer.root.alpha = this.backdrop?.silhouetteAlpha(layer.depth) ?? 1;
+      layer.root.visible = layer.root.alpha > 0;
       while (layer.tiles.length < cols * rows) {
         const tile = new Graphics(layer.context);
         layer.tiles.push(tile);
         layer.root.addChild(tile);
       }
-      const factor = p.factorFar + (p.factorNear - p.factorFar) * layer.depth;
-      const silhouette = lerpColor(pal.farSilhouette, pal.nearSilhouette, layer.depth);
-      const tint = lerpColor(silhouette, pal.background, p.fogMix * (1 - layer.depth));
+      const { factor, tint } = lookAt(layer.depth);
       const ox = mod(-camX * factor, tileW) - tileW;
       const oy = mod(camAltitude * factor, tileH) - tileH;
       layer.tiles.forEach((tile, k) => {

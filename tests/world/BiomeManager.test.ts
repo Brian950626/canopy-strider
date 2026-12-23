@@ -74,4 +74,42 @@ describe('BiomeManager', () => {
     }
     expect(worst).toBeLessThan(0.01);
   });
+
+  it('names the bands it mixes, with shares that add up to 1', () => {
+    const { biomes, config } = make(600);
+    const edge = config.biomes[1]!.fromAltitude;
+    expect(biomes.sample(edge + 400).bands.map((b) => [b.id, b.weight])).toEqual([['amberFalls', 1]]);
+    const across = biomes.sample(edge + 150).bands;
+    expect(across.map((b) => b.id)).toEqual(['rootSwamp', 'amberFalls']);
+    expect(across[0]!.weight).toBeCloseTo(0.25, 12);
+    expect(across[1]!.weight).toBeCloseTo(0.75, 12);
+  });
+
+  it('says how far through each band the climb is, from its fade in to its fade out', () => {
+    const { biomes, config } = make(600);
+    const from = config.biomes[1]!.fromAltitude;
+    const to = config.biomes[2]!.fromAltitude;
+    const amber = (altitude: number) => biomes.sample(altitude).bands.find((b) => b.id === 'amberFalls')!;
+    expect(amber(from - 299).progress).toBeCloseTo(0, 2);
+    expect(amber((from + to) / 2).progress).toBeCloseTo(0.5, 12);
+    expect(amber(to + 299).progress).toBeCloseTo(1, 2);
+    expect(amber(from).span).toBe(to - from + 600);
+  });
+
+  it('starts the lowest band at the ground and counts the top one as high as the band under it', () => {
+    const { biomes, config } = make(600);
+    const [, , third, top] = config.biomes;
+    expect(biomes.sample(0).bands[0]!.progress).toBe(0);
+    const height = top!.fromAltitude - third!.fromAltitude;
+    expect(biomes.sample(top!.fromAltitude + 500).bands[0]!.span).toBe(300 + height + 300);
+    expect(biomes.sample(1e6).bands[0]!.progress).toBe(1);
+  });
+
+  it('survives a config with a single biome', () => {
+    const config = createConfig().biomes;
+    config.biomes.length = 1;
+    const [band] = new BiomeManager(config).sample(5000).bands;
+    expect(band!.weight).toBe(1);
+    expect(Number.isFinite(band!.progress)).toBe(true);
+  });
 });

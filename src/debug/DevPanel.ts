@@ -52,6 +52,9 @@ export interface LoopStats {
   specials: string;
   /** Mode, and in endless mode the loaded chunks, the cloud floor and the loaded top. */
   endless: string;
+  /** Pictures (public/assets/): how many are in use, and every file the game can use, one a line. */
+  pictures: string;
+  pictureList: string;
 }
 
 export interface DevPanelHooks {
@@ -100,6 +103,8 @@ export interface DevPanelHooks {
   onEndlessChanged(): void;
   /** The mist tide was switched on or off, for the next endless run. */
   onTideToggled(): void;
+  /** Load every picture again and check it. */
+  onReloadPictures(): void;
 }
 
 type Range = readonly [min: number, max: number, step?: number];
@@ -454,6 +459,34 @@ const FEEL_KEYS = { swing: 'tension', player: 'coyoteTime' } as const;
 const ALPHA: Range = [0, 1, 0.01];
 const BAND: Range = [-1, 1, 0.01];
 
+/** Pictures (assets.config.json): behind the tree, on it, and what keeps its surfaces readable. */
+const PICTURE_RANGES = {
+  background: { brightness: ALPHA, haze: ALPHA },
+  /** fromDepth, toDepth, depth: 0 is the farthest silhouette, 1 the nearest. */
+  layer: {
+    fromDepth: [0, 1, 0.05],
+    toDepth: [0, 1, 0.05],
+    depth: [0, 1, 0.05],
+    factor: ALPHA,
+    alpha: ALPHA,
+    driftSpeed: [-200, 200, 1],
+    tile: [64, 4000, 10],
+  },
+  tree: {
+    trunkAlpha: ALPHA,
+    canopyScale: [0.2, 3, 0.01],
+    canopyTint: ALPHA,
+    tierScale: [0.2, 3, 0.01],
+    rootWidth: [2, 120, 1],
+    rootTint: ALPHA,
+    hollowScale: [0.2, 3, 0.01],
+    hollowTint: ALPHA,
+  },
+  trunkTile: { banyan: [16, 2048, 1], spiralFir: [16, 2048, 1], windHollow: [16, 2048, 1] },
+  foreground: { edgeWidth: [0, 12, 0.5], edgeLight: ALPHA, edgeAlpha: ALPHA, outlineWidth: [0, 12, 0.5], outlineDark: ALPHA, outlineAlpha: ALPHA },
+  wireframe: { collisionWidth: [0.5, 12, 0.5], shapeWidth: [0.5, 12, 0.5], alpha: ALPHA },
+} satisfies Record<string, Record<string, Range>>;
+
 /** Atmosphere values are 0..1 densities and intensities. */
 const ATMOSPHERE_RANGE: Range = ALPHA;
 const WEATHER_RANGES: Record<string, Record<string, Range>> = {
@@ -735,6 +768,7 @@ export class DevPanel {
     this.buildTree();
     this.buildPalette();
     this.buildRenderStyle();
+    this.buildPictures();
     this.pane.addButton({ title: 'Export config JSON' }).on('click', () => void this.exportConfig());
 
     window.addEventListener('keydown', this.onKeyDown);
@@ -1041,6 +1075,36 @@ export class DevPanel {
             : () => this.hooks.onVisualsChanged();
       bindValues(f.addFolder({ title: section, expanded: false }), values, RENDER_RANGES[section] ?? {}, onChange, [], true);
     }
+  }
+
+  /** Optional pictures (assets.config.json): render mode, what is loaded, how it is drawn. */
+  private buildPictures(): void {
+    const a = this.config.assets;
+    const onBackground = () => this.hooks.onEnvironmentChanged();
+    const onTree = () => this.hooks.onVisualsChanged();
+    const f = this.pane.addFolder({ title: '圖片 · assets.config', expanded: false });
+    // Read every frame, so switching needs no hook.
+    f.addBinding(a, 'renderMode', {
+      label: 'Render mode',
+      options: { 'Procedural 全部用畫的': 'procedural', 'Hybrid Assets 有圖用圖': 'hybrid', 'Debug Wireframe 線框': 'wireframe' },
+    });
+    // Without a label, so that the text has the panel's whole width.
+    const ro = { readonly: true, interval: MONITOR_INTERVAL_MS, multiline: true, label: undefined } as const;
+    f.addBinding(this.stats, 'pictures', { ...ro, rows: 2 });
+    f.addButton({ title: '重新載入並檢查 Reload & check' }).on('click', () => this.hooks.onReloadPictures());
+    f.addBinding(this.stats, 'pictureList', { ...ro, rows: 14 });
+
+    const { brightness: _brightness, haze: _haze, ...layers } = a.background;
+    const background = f.addFolder({ title: 'background 背景', expanded: false });
+    bindValues(background, a.background, PICTURE_RANGES.background, noop);
+    for (const [name, layer] of Object.entries(layers)) {
+      bindValues(background.addFolder({ title: name, expanded: false }), layer, PICTURE_RANGES.layer, onBackground);
+    }
+    const tree = f.addFolder({ title: 'tree 樹', expanded: false });
+    bindValues(tree, a.tree, PICTURE_RANGES.tree, onTree);
+    bindValues(tree.addFolder({ title: 'trunkTile 樹皮多寬重複一次', expanded: false }), a.tree.trunkTile, PICTURE_RANGES.trunkTile, onTree);
+    bindValues(f.addFolder({ title: 'foreground 踏面描邊', expanded: false }), a.foreground, PICTURE_RANGES.foreground, onTree);
+    bindValues(f.addFolder({ title: 'wireframe 線框：踏面、外形、圖位', expanded: false }), a.wireframe, PICTURE_RANGES.wireframe, onTree);
   }
 
   private async exportConfig(): Promise<void> {

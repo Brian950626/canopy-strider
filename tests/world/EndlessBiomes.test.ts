@@ -40,6 +40,15 @@ describe('EndlessBiomes', () => {
     }
   });
 
+  it('mixes the bands across a seam: the summit fades into the band the next chunk starts in', () => {
+    const { e, endless } = make();
+    const { bands } = endless.sample(chunkBase(2, e) + e.seamBlend / 4);
+    expect(bands.map((b) => b.id)).toEqual(['cloudSummit', 'amberFalls']);
+    expect(bands[0]!.weight).toBeCloseTo(0.25, 12);
+    expect(bands[1]!.weight).toBeCloseTo(0.75, 12);
+    expect(bands[0]!.progress).toBeLessThan(1); // still moving, not stuck at the band's end
+  });
+
   it('survives a zero seamBlend from the DevPanel', () => {
     const { e, endless } = make();
     e.seamBlend = 0;

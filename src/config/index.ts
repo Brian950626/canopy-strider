@@ -13,6 +13,7 @@ import renderJson from './render.config.json';
 import abilitiesJson from './abilities.config.json';
 import weatherJson from './weather.config.json';
 import audioJson from './audio.config.json';
+import assetsJson from './assets.config.json';
 
 export type PhysicsConfig = typeof physicsJson;
 export type LoopConfig = PhysicsConfig['loop'];
@@ -53,6 +54,20 @@ export type WeatherConfig = typeof weatherJson;
 export type AudioSettings = typeof audioJson;
 export type JuiceConfig = RenderConfig['juice'];
 
+type AssetsJson = typeof assetsJson;
+/** Biomes with picture slots (assets.config.json); the same ids as biomes.config.json. */
+export type BiomeId = keyof AssetsJson['biomes'];
+/** Picture layers of a biome, and picture parts of a tree species. */
+export type BiomeLayer = keyof AssetsJson['specs']['biomes'];
+export type SpeciesPart = keyof AssetsJson['specs']['species'];
+/** What a picture should be like; `seamless`: x (left-right), xy (all four sides) or none. */
+export type PictureSpec = AssetsJson['specs']['biomes']['far'];
+export interface AssetsConfig extends Omit<AssetsJson, 'biomes' | 'species'> {
+  /** Paths under `public/assets/` without the file type; null: this one is always drawn. */
+  biomes: Record<BiomeId, Record<BiomeLayer, string | null>>;
+  species: Record<ArchetypeId, Record<SpeciesPart, string | null> & { byBiome: Partial<Record<BiomeId, Partial<Record<SpeciesPart, string>>>> }>;
+}
+
 export interface GameConfig {
   physics: PhysicsConfig;
   world: WorldConfig;
@@ -61,6 +76,7 @@ export interface GameConfig {
   abilities: AbilitiesConfig;
   weather: WeatherConfig;
   audio: AudioSettings;
+  assets: AssetsConfig;
 }
 
 /** Which JSON file each top-level GameConfig key comes from (used by "Export config JSON"). */
@@ -72,6 +88,7 @@ export const CONFIG_FILES: Record<keyof GameConfig, string> = {
   abilities: 'src/config/abilities.config.json',
   weather: 'src/config/weather.config.json',
   audio: 'src/config/audio.config.json',
+  assets: 'src/config/assets.config.json',
 };
 
 export function createConfig(): GameConfig {
@@ -83,6 +100,7 @@ export function createConfig(): GameConfig {
     abilities: abilitiesJson,
     weather: weatherJson,
     audio: audioJson,
+    assets: assetsJson,
   });
 }
 

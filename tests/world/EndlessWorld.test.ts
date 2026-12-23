@@ -11,6 +11,7 @@ import {
   classicAltitude,
   generateChunk,
   mergeChunks,
+  speciesAt,
 } from '../../src/world/EndlessWorld';
 import { trunkAt, type TreeData } from '../../src/world/TreeGenerator';
 import { climbRoute } from '../helpers/climbRoute';
@@ -68,6 +69,27 @@ describe('endless altitude cycle', () => {
     expect(classicAltitude(band.fromAltitude, e)).toBeCloseTo(weather.storm.fromAltitude, 6);
     expect(classicAltitude(band.toAltitude - 1, e)).toBeCloseTo(weather.storm.toAltitude - 1, 6);
     expect(band.fromAltitude).toBeGreaterThan(chunkBase(2, e));
+  });
+});
+
+describe('speciesAt', () => {
+  it("is the chunk's own species, crossfading over seamBlend at each seam", () => {
+    const { world } = config(); // banyan first, then spiralFir
+    const seam = chunkBase(1, world.endless);
+    const half = world.endless.seamBlend / 2;
+    expect(speciesAt(500, world)).toEqual([{ id: 'banyan', weight: 1 }]);
+    expect(speciesAt(seam - half - 1, world)).toEqual([{ id: 'banyan', weight: 1 }]);
+    expect(speciesAt(seam + half + 1, world)).toEqual([{ id: 'spiralFir', weight: 1 }]);
+    const [below, above] = speciesAt(seam + half / 2, world);
+    expect(below).toEqual({ id: 'banyan', weight: 0.25 });
+    expect(above).toEqual({ id: 'spiralFir', weight: 0.75 });
+  });
+
+  it('switches hard when seamBlend is 0', () => {
+    const { world } = config((c) => (c.world.endless.seamBlend = 0));
+    const seam = chunkBase(1, world.endless);
+    expect(speciesAt(seam - 0.1, world)).toEqual([{ id: 'banyan', weight: 1 }]);
+    expect(speciesAt(seam, world)).toEqual([{ id: 'spiralFir', weight: 1 }]);
   });
 });
 

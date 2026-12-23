@@ -1,6 +1,8 @@
 import { defineConfig } from 'vitest/config';
+import { assetFiles } from './plugins/assetFiles';
 
 export default defineConfig({
+  plugins: [assetFiles()],
   server: {
     port: 5173,
   },
