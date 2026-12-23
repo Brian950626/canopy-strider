@@ -287,6 +287,17 @@
     "loadAhead": 3000,
     "keepBelow": 2500,
     "floorDepth": 300,
-    "seedsPerChunk": 8
+    "seedsPerChunk": 8,
+    "tide": {
+      "enabled": false,
+      "startAltitude": -400,
+      "delay": 20,
+      "startSpeed": 10,
+      "acceleration": 0.08,
+      "maxSpeed": 40,
+      "maxLag": 3500,
+      "catchUpSpeed": 400,
+      "sinkDepth": 120
+    }
   }
 }

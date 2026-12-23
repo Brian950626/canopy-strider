@@ -385,5 +385,37 @@
     "puffRadius": 70,
     "puffSpacing": 180,
     "puffAlpha": 0.55
+  },
+  "mistTide": {
+    "color": "#a9d3c6",
+    "alpha": 0.82,
+    "crestColor": "#e4fff5",
+    "crestAlpha": 0.45,
+    "crestWidth": 2,
+    "waveHeight": 30,
+    "waveLength": 680,
+    "waveSpeed": 70,
+    "step": 24,
+    "puffRadius": 58,
+    "puffSpacing": 44,
+    "puffAlpha": 0.12
+  },
+  "endlessHud": {
+    "top": 134,
+    "span": 6000,
+    "playerAt": 0.4,
+    "recordColor": "#ffe2a6",
+    "recordWidth": 18,
+    "recordStroke": 2,
+    "recordHintSize": 6,
+    "tideColor": "#bff5e4",
+    "cloudColor": "#ffffff",
+    "fillAlpha": 0.8,
+    "fillWidth": 14,
+    "textX": 24,
+    "textY": 68,
+    "lineGap": 21,
+    "warnGap": 500,
+    "warnColor": "#ff9d5c"
   }
 }

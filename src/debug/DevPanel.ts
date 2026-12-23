@@ -98,6 +98,8 @@ export interface DevPanelHooks {
   onSwitchMode(mode: 'classic' | 'endless'): void;
   /** Endless settings changed: start the endless run over (in endless mode). */
   onEndlessChanged(): void;
+  /** The mist tide was switched on or off, for the next endless run. */
+  onTideToggled(): void;
 }
 
 type Range = readonly [min: number, max: number, step?: number];
@@ -407,6 +409,18 @@ const ENDLESS_RANGES: Record<string, Range> = {
   keepBelow: [500, 12000, 50],
   floorDepth: [0, 2000, 10],
   seedsPerChunk: [0, 30, 1],
+};
+
+/** The rising mist tide (world.config endless.tide), read live. */
+const TIDE_RANGES: Record<string, Range> = {
+  startAltitude: [-3000, 0, 10], // from the next run on
+  delay: [0, 180, 1],
+  startSpeed: [0, 200, 1],
+  acceleration: [0, 2, 0.01],
+  maxSpeed: [0, 400, 1],
+  maxLag: [0, 12000, 50], // 0 = it may fall behind without limit
+  catchUpSpeed: [0, 3000, 10],
+  sinkDepth: [0, 1000, 5],
 };
 
 /** Special anchor keys that decide which anchors are special; changing one re-marks them. */
@@ -962,6 +976,9 @@ export class DevPanel {
     f.addButton({ title: 'Start endless run' }).on('click', () => this.hooks.onSwitchMode('endless'));
     f.addButton({ title: 'Start classic climb' }).on('click', () => this.hooks.onSwitchMode('classic'));
     bindValues(f, this.config.world.endless, ENDLESS_RANGES, () => this.hooks.onEndlessChanged());
+    const tide = f.addFolder({ title: 'mist tide 山嵐潮汐', expanded: false });
+    tide.addBinding(this.config.world.endless.tide, 'enabled', { label: '下一局開啟 enabled' }).on('change', () => this.hooks.onTideToggled());
+    bindValues(tide, this.config.world.endless.tide, TIDE_RANGES, noop);
   }
 
   /** Special anchors (world.config) and the flow combo they feed (abilities.config). */

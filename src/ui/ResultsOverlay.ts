@@ -1,11 +1,13 @@
 /**
  * Results screen shown on reaching the summit (DOM, styled from render.config.json
  * `results`): the climb time, wind seeds, unlocked abilities and this tree's best time
- * this session, with "climb again" (R / Enter) and "new tree" (N). summarizeRun is the
- * pure part that decides what it says.
+ * this session, with "climb again" (R / Enter) and "new tree" (N). After an endless run: the
+ * height reached, each value beside its saved record, and the mist tide switch (T) for the next
+ * run. summarizeRun is the pure part that decides what it says.
  */
 import type { RenderConfig } from '../config';
 import { formatTime } from '../rendering/ProgressHud';
+import { compareRun, recordOf, type EndlessRecord } from '../world/EndlessRecords';
 
 export interface RunResult {
   /** Classic: reached the summit (the default). Endless: fell into the clouds. */
@@ -23,6 +25,10 @@ export interface RunResult {
   assisted?: boolean;
   /** Flow combo of the climb: banked total, longest chain (links) and that chain's own score. */
   flow?: { total: number; bestLinks: number; longestScore: number };
+  /** Endless: what the climber fell into (the clouds by default). */
+  cause?: 'clouds' | 'tide';
+  /** Endless: the run's challenge and that board's records before this run (null: none yet). */
+  record?: { tide: boolean; previous: EndlessRecord | null };
 }
 
 export interface ResultsView {
@@ -53,24 +59,49 @@ export function summarizeRun(r: RunResult): ResultsView {
   return { title: '抵達樹冠之巔', rows, badges };
 }
 
-/** An endless run: no summit and no seed total; how high it got before the clouds. */
+/** An endless run: no summit and no seed total; how high it got, against the saved records. */
 function summarizeEndless(r: RunResult): ResultsView {
-  const rows: [string, string][] = [
-    ['最高海拔', String(Math.round(r.altitude ?? 0))],
+  const flow = r.flow ?? { total: 0, bestLinks: 0, longestScore: 0 };
+  const run = recordOf(r.altitude ?? 0, flow);
+  const previous = r.record?.previous ?? null;
+  const beat = compareRun(run, previous);
+  /** The value, then the record it beat or fell short of. */
+  const versus = (value: string, isRecord: boolean, old: string | null) => {
+    if (old === null) return value;
+    return isRecord && !r.assisted ? `${value} · 新紀錄（原 ${old}）` : `${value} · 紀錄 ${old}`;
+  };
+  const chain = (links: number, score: number) => (links > 0 ? `${links} 連（${score} 分）` : '—');
+
+  const rows: [string, string][] = [['最高海拔', versus(String(run.altitude), beat.altitude, previous && String(previous.altitude))]];
+  if (r.record) rows.push(['挑戰', r.record.tide ? '山嵐潮汐' : '純攀升']);
+  rows.push(
     ['用時', formatTime(r.time)],
     ['風之種子', String(r.seeds)],
     ['解鎖能力', r.abilities.length > 0 ? r.abilities.join('、') : '—'],
-  ];
+  );
   if (r.flow) {
-    rows.push(['風流分數', String(Math.round(r.flow.total))]);
-    rows.push(['最長連段', r.flow.bestLinks > 0 ? `${r.flow.bestLinks} 連（${Math.round(r.flow.longestScore)} 分）` : '—']);
+    rows.push(['風流分數', versus(String(run.flow), beat.flow, previous && String(previous.flow))]);
+    const oldChain = previous && (previous.links > 0 || run.links > 0) ? chain(previous.links, previous.chainScore) : null;
+    rows.push(['最長連段', versus(chain(run.links, run.chainScore), beat.chain, oldChain)]);
   }
-  return { title: '墜入雲海', rows, badges: r.assisted ? ['除錯輔助'] : [] };
+
+  const badges: string[] = [];
+  if (r.assisted) badges.push('除錯輔助');
+  else if (r.record && beat.first && run.altitude > 0) badges.push('首次紀錄');
+  else if (beat.altitude || beat.chain || beat.flow) badges.push('新紀錄');
+  return { title: r.cause === 'tide' ? '沒入山嵐' : '墜入雲海', rows, badges };
+}
+
+/** The mist tide switch: what the next endless run will have. */
+export function tideButtonLabel(on: boolean): string {
+  return `山嵐潮汐：${on ? '開' : '關'} (T)`;
 }
 
 export class ResultsOverlay {
   private readonly root = document.createElement('div');
   private readonly panel = document.createElement('div');
+  /** The mist tide switch, on an endless run's results only. */
+  private tideButton: HTMLButtonElement | null = null;
 
   constructor(
     private readonly style: RenderConfig['results'],
@@ -78,6 +109,8 @@ export class ResultsOverlay {
     private readonly onNewTree: () => void,
     /** Switch between the classic climb and endless mode (E). */
     private readonly onSwitchMode: () => void = () => {},
+    /** Turn the mist tide on or off for the next endless run (T). */
+    private readonly onToggleTide: () => void = () => {},
   ) {
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-label', '結算');
@@ -90,7 +123,20 @@ export class ResultsOverlay {
     return this.root.style.display !== 'none';
   }
 
-  show(result: RunResult): void {
+  /** Whether T has a switch to work on now. */
+  get offersTide(): boolean {
+    return this.visible && this.tideButton !== null;
+  }
+
+  /** Show the tide choice for the next run. */
+  setTide(on: boolean): void {
+    if (!this.tideButton) return;
+    this.tideButton.textContent = tideButtonLabel(on);
+    this.tideButton.setAttribute('aria-pressed', String(on));
+  }
+
+  /** `tide`: the choice for the next endless run. */
+  show(result: RunResult, tide = false): void {
     const s = this.style;
     const view = summarizeRun(result);
     Object.assign(this.root.style, {
@@ -133,6 +179,13 @@ export class ResultsOverlay {
     const other = result.mode === 'endless' ? '經典模式 (E)' : '無盡模式 (E)';
     buttons.append(this.button('再爬一次 (R)', true, this.onReplay), this.button('換一棵樹 (N)', false, this.onNewTree), this.button(other, false, this.onSwitchMode));
     this.panel.appendChild(buttons);
+    this.tideButton = null;
+    if (result.mode === 'endless') {
+      this.tideButton = this.button('', false, this.onToggleTide);
+      Object.assign(this.tideButton.style, { width: '100%', marginTop: '12px' });
+      this.setTide(tide);
+      this.panel.appendChild(this.tideButton);
+    }
 
     // display, not the hidden attribute: an inline display would override [hidden] and
     // leave an invisible overlay blocking every click.

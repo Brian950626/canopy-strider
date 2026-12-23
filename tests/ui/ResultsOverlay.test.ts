@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { summarizeRun } from '../../src/ui/ResultsOverlay';
+import { summarizeRun, tideButtonLabel } from '../../src/ui/ResultsOverlay';
 
 describe('summarizeRun', () => {
   it('lists time, seeds and unlocked abilities', () => {
@@ -67,5 +67,79 @@ describe('summarizeRun endless', () => {
 
   it('keeps the summit title for a classic climb', () => {
     expect(summarizeRun({ time: 90, seeds: 3, total: 12, abilities: [], best: null }).title).toBe('抵達樹冠之巔');
+  });
+});
+
+describe('summarizeRun endless records', () => {
+  const run = {
+    mode: 'endless' as const,
+    altitude: 23456.7,
+    time: 300,
+    seeds: 14,
+    total: 0,
+    abilities: [],
+    best: null,
+    flow: { total: 900, bestLinks: 5, longestScore: 300 },
+  };
+
+  it('puts the standing record beside each value it did not beat', () => {
+    const view = summarizeRun({ ...run, record: { tide: false, previous: { altitude: 30000, links: 7, chainScore: 620, flow: 1840 } } });
+    expect(view.rows).toContainEqual(['最高海拔', '23457 · 紀錄 30000']);
+    expect(view.rows).toContainEqual(['風流分數', '900 · 紀錄 1840']);
+    expect(view.rows).toContainEqual(['最長連段', '5 連（300 分） · 紀錄 7 連（620 分）']);
+    expect(view.badges).toEqual([]);
+  });
+
+  it('names the old record beside each value that beat it, with a badge', () => {
+    const view = summarizeRun({ ...run, record: { tide: false, previous: { altitude: 21000, links: 7, chainScore: 620, flow: 800 } } });
+    expect(view.rows).toContainEqual(['最高海拔', '23457 · 新紀錄（原 21000）']);
+    expect(view.rows).toContainEqual(['風流分數', '900 · 新紀錄（原 800）']);
+    expect(view.rows).toContainEqual(['最長連段', '5 連（300 分） · 紀錄 7 連（620 分）']);
+    expect(view.badges).toEqual(['新紀錄']);
+  });
+
+  it('marks the first run on a board and compares nothing', () => {
+    const view = summarizeRun({ ...run, record: { tide: false, previous: null } });
+    expect(view.rows).toContainEqual(['最高海拔', '23457']);
+    expect(view.badges).toEqual(['首次紀錄']);
+  });
+
+  it('gives no first-record badge to a run that never left the swamp', () => {
+    expect(summarizeRun({ ...run, altitude: 0, record: { tide: true, previous: null } }).badges).toEqual([]);
+  });
+
+  it('never calls a debug-assisted run a record', () => {
+    const view = summarizeRun({ ...run, assisted: true, record: { tide: false, previous: { altitude: 21000, links: 1, chainScore: 1, flow: 1 } } });
+    expect(view.rows).toContainEqual(['最高海拔', '23457 · 紀錄 21000']);
+    expect(view.badges).toEqual(['除錯輔助']);
+    expect(summarizeRun({ ...run, assisted: true, record: { tide: false, previous: null } }).badges).toEqual(['除錯輔助']);
+  });
+
+  it('shows a dash for the chain when neither this run nor the record has one', () => {
+    const view = summarizeRun({ ...run, flow: { total: 0, bestLinks: 0, longestScore: 0 }, record: { tide: false, previous: { altitude: 1, links: 0, chainScore: 0, flow: 0 } } });
+    expect(view.rows).toContainEqual(['最長連段', '—']);
+    expect(view.rows).toContainEqual(['風流分數', '0 · 紀錄 0']);
+  });
+
+  it('names the first chain ever banked as the record it is', () => {
+    const view = summarizeRun({ ...run, record: { tide: false, previous: { altitude: 30000, links: 0, chainScore: 0, flow: 5000 } } });
+    expect(view.rows).toContainEqual(['最長連段', '5 連（300 分） · 新紀錄（原 —）']);
+    expect(view.badges).toEqual(['新紀錄']);
+  });
+
+  it('says which challenge it was, and what ended it', () => {
+    const calm = summarizeRun({ ...run, cause: 'clouds', record: { tide: false, previous: null } });
+    expect(calm.title).toBe('墜入雲海');
+    expect(calm.rows).toContainEqual(['挑戰', '純攀升']);
+    const tide = summarizeRun({ ...run, cause: 'tide', record: { tide: true, previous: null } });
+    expect(tide.title).toBe('沒入山嵐');
+    expect(tide.rows).toContainEqual(['挑戰', '山嵐潮汐']);
+  });
+});
+
+describe('tideButtonLabel', () => {
+  it('says whether the next run has the tide', () => {
+    expect(tideButtonLabel(true)).toBe('山嵐潮汐：開 (T)');
+    expect(tideButtonLabel(false)).toBe('山嵐潮汐：關 (T)');
   });
 });

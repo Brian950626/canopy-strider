@@ -24,11 +24,12 @@ import { EnergyBar } from './rendering/EnergyBar';
 import { JuicyEffects } from './rendering/JuicyEffects';
 import { ParallaxBackground } from './rendering/ParallaxBackground';
 import { HUD_BANDS, ProgressHud, formatTime, hudBandAltitude } from './rendering/ProgressHud';
-import { ResultsOverlay } from './ui/ResultsOverlay';
+import { ResultsOverlay, type RunResult } from './ui/ResultsOverlay';
 import { WeatherRenderer } from './rendering/WeatherRenderer';
 import { PlayerRenderer } from './rendering/PlayerRenderer';
 import { TreeStack } from './rendering/TreeStack';
 import { CloudSeaRenderer } from './rendering/CloudSeaRenderer';
+import { EndlessHud } from './rendering/EndlessHud';
 import { WindRenderer } from './rendering/WindRenderer';
 import { BiomeManager } from './world/BiomeManager';
 import { RunProgress } from './world/RunProgress';
@@ -42,6 +43,9 @@ import { SpecialAnchorRenderer } from './rendering/SpecialAnchorRenderer';
 import { ComboHud } from './rendering/ComboHud';
 import { EndlessStream, classicAltitude } from './world/EndlessWorld';
 import { EndlessBiomes } from './world/EndlessBiomes';
+import { EndlessRecords, RecordChase, recordOf, type EndlessBoard, type EndlessRecord } from './world/EndlessRecords';
+import { gameplaySignature } from './world/FairPlay';
+import { MistTide, fallSurface } from './world/MistTide';
 
 /** Exponential smoothing for the FPS readout only. */
 const FPS_SMOOTHING = 0.1;
@@ -85,7 +89,14 @@ async function bootstrap(): Promise<void> {
   const biomes = new BiomeManager(config.biomes);
   // Classic: one tree to the summit. Endless (?mode=endless, or E on the results screen): the tree
   // streams in chunks for ever, biomes and weather cycling, until a fall into the clouds.
-  let mode: 'classic' | 'endless' = new URLSearchParams(window.location.search).get('mode') === 'endless' ? 'endless' : 'classic';
+  const query = new URLSearchParams(window.location.search);
+  let mode: 'classic' | 'endless' = query.get('mode') === 'endless' ? 'endless' : 'classic';
+  // Endless records and the mist tide choice live in the browser. The tide for the next run:
+  // ?tide=1 or 0, else the player's last choice, else the config.
+  const records = new EndlessRecords(() => window.localStorage);
+  const tideConfig = config.world.endless.tide;
+  tideConfig.enabled = query.has('tide') ? query.get('tide') === '1' : (records.tide ?? tideConfig.enabled);
+  const tide = new MistTide(tideConfig);
   const endlessBiomes = new EndlessBiomes(biomes, config.world.endless);
   const sampleBiome = (altitude: number) => (mode === 'endless' ? endlessBiomes.sample(altitude) : biomes.sample(altitude));
   const paletteAt = (altitude: number) => sampleBiome(altitude).palette;
@@ -97,8 +108,10 @@ async function bootstrap(): Promise<void> {
   app.stage.addChild(weatherView.screenView);
   // The gaps' rising wisps sit over the tree (a column may rise up the trunk face) and under the player.
   const updraftView = new UpdraftRenderer(config.render.updraftView);
+  // The mist tide behind the clouds: it shows as soon as it rises over them, without a jump.
   const cloudSea = new CloudSeaRenderer(config.render.cloudSea);
-  world.addChild(treeStack.view, updraftView.view, weatherView.worldView, windRenderer.view, parallax.particleView, cloudSea.view, playerRenderer.view);
+  const mistTide = new CloudSeaRenderer(config.render.mistTide);
+  world.addChild(treeStack.view, updraftView.view, weatherView.worldView, windRenderer.view, parallax.particleView, mistTide.view, cloudSea.view, playerRenderer.view);
 
   const newStream = () => new EndlessStream(config.world, config.abilities.seeds, config.world.specialAnchors, config.weather.storm);
   let stream: EndlessStream | null = mode === 'endless' ? newStream() : null;
@@ -205,7 +218,8 @@ async function bootstrap(): Promise<void> {
   specialView.connect(events);
   world.addChildAt(specialView.view, world.getChildIndex(collectibles.view));
   const hud = new ProgressHud(config.render.progressHud);
-  app.stage.addChild(hud.view);
+  const endlessHud = new EndlessHud(config.render.endlessHud, config.render.progressHud, (altitude) => paletteAt(altitude).particle);
+  app.stage.addChild(hud.view, endlessHud.view);
   const comboHud = new ComboHud(config.render.comboHud);
   comboHud.connect(events);
   app.stage.addChild(comboHud.view);
@@ -218,6 +232,21 @@ async function bootstrap(): Promise<void> {
   /** This session's best time per tree (archetype and seed; saving is a later milestone). */
   const bestTimes = new Map<string, number>();
   const treeKey = () => `${tree.archetype}:${tree.seed}`;
+  /** Endless: this run's record board, and what stood on it when the run started. */
+  const board = (): EndlessBoard => (tide.active ? 'tide' : 'calm');
+  let previousRecord: EndlessRecord | null = null;
+  const chase = new RecordChase();
+  /** Records stay for good, so an endless run on gameplay numbers tuned in the DevPanel sets none. */
+  const shippedRules = gameplaySignature(createConfig());
+  const checkRules = () => {
+    if (stream && !run.assisted && gameplaySignature(config) !== shippedRules) run.markAssisted();
+  };
+  /** Keep what this endless run reached so far (at its end, or when the tab is hidden or closed). */
+  const saveRun = () => {
+    if (stream && run.started && !run.assisted) records.save(board(), recordOf(run.bestAltitude, combo));
+  };
+  /** Endless: the clouds or the tide under the climber, whichever is higher. */
+  const pitBelow = () => (stream ? fallSurface(stream.hasSwamp ? null : stream.floor, config.world.endless.floorDepth, tide) : null);
   const placeClimb = () => {
     if (stream) {
       // Endless: no summit; the stream places each chunk's seeds and special anchors.
@@ -239,8 +268,6 @@ async function bootstrap(): Promise<void> {
     placeSpecialAnchors();
     refreshBands();
   };
-  /** The HUD bar's top: the summit, or in endless mode the top of the loaded tree. */
-  const hudTop = () => (stream ? tree.height : summit);
   /** Mark this tree's special anchors; their plain dots give way to SpecialAnchorRenderer. */
   function placeSpecialAnchors(): void {
     const spots = stream ? stream.specials : placeSpecials(tree, config.world.specialAnchors, config.weather.storm, config.world.seed);
@@ -272,12 +299,13 @@ async function bootstrap(): Promise<void> {
     if (drawnRod && !specials.stateOf(drawnRod.spot.anchorId)) drawnRod = null;
     camera.setBounds(worldBounds());
     run.total = stream.seedsPlaced;
-    refreshBands();
     stats.branches = tree.branches.length;
     stats.anchors = tree.anchors.length;
   };
+  /** The HUD bars' biome colours: the classic climb's here, endless ones sampled as they scroll in. */
   const refreshBands = () => {
-    bandColors = Array.from({ length: HUD_BANDS }, (_, i) => sampleBiome(hudBandAltitude(i, hudTop())).palette.particle);
+    if (stream) endlessHud.refresh();
+    else bandColors = Array.from({ length: HUD_BANDS }, (_, i) => paletteAt(hudBandAltitude(i, summit)).particle);
   };
   const applyAbilities = () => {
     player.extraAirDashes = run.has('doubleDash') ? config.abilities.unlocks.doubleDash.extraAirDashes : 0;
@@ -294,6 +322,10 @@ async function bootstrap(): Promise<void> {
     specials.reset(); // twigs whole, springs coiled, rods empty
     specialView.reset();
     player.setAnchors(specials.hookable);
+    tide.reset(stream !== null && tideConfig.enabled);
+    previousRecord = stream ? records.best(board()) : null;
+    chase.start(previousRecord);
+    checkRules(); // still tuned from before
     results.hide();
   };
   /** Count collected seeds and announce what they unlock. */
@@ -311,6 +343,7 @@ async function bootstrap(): Promise<void> {
     () => newClimb(false),
     () => newClimb(true),
     () => switchMode(),
+    () => toggleTide(),
   );
   events.on('seed:collect', (e) => {
     collectibles.burst(e.x, e.y);
@@ -351,8 +384,9 @@ async function bootstrap(): Promise<void> {
   });
   events.on('run:fall', (e) => {
     juice.addTrauma(config.abilities.feel.summitTrauma);
-    results.show({
+    const result: RunResult = {
       mode: 'endless',
+      cause: e.cause,
       altitude: e.altitude,
       time: e.time,
       seeds: e.seeds,
@@ -361,7 +395,10 @@ async function bootstrap(): Promise<void> {
       best: null,
       assisted: run.assisted,
       flow: { total: combo.total, bestLinks: combo.bestLinks, longestScore: combo.longestScore },
-    });
+      record: { tide: tide.active, previous: previousRecord },
+    };
+    results.show(result, tideConfig.enabled);
+    saveRun();
   });
 
   const altitudeOf = (y: number) => tree.groundY - y;
@@ -463,6 +500,17 @@ async function bootstrap(): Promise<void> {
     resetClimb();
     spawnPlayer();
   }
+  /** The mist tide on or off for the next endless run (T on its results), remembered. */
+  function toggleTide(): void {
+    tideConfig.enabled = !tideConfig.enabled;
+    keepTideChoice();
+    devPanel.refresh();
+  }
+  /** The switch was flipped here or in the DevPanel: remember it and show it on the results. */
+  function keepTideChoice(): void {
+    records.setTide(tideConfig.enabled);
+    results.setTide(tideConfig.enabled);
+  }
   const applyResolution = () => {
     const resolution = Math.min(window.devicePixelRatio || 1, config.render.display.resolutionCap);
     app.renderer.resize(app.screen.width, app.screen.height, resolution);
@@ -512,10 +560,13 @@ async function bootstrap(): Promise<void> {
         combo.bank(); // the summit ends the last chain, before the results read the total
         events.emit('run:finish', { time: run.time, seeds: run.seeds, total: seedField.spots.length });
       }
-      // Endless: below the lowest kept chunk is only cloud; falling into it ends the run.
-      if (stream && !stream.hasSwamp && altitudeOf(player.feetY) < stream.floor - config.world.endless.floorDepth && run.end()) {
+      if (!run.assisted && chase.passed(run.bestAltitude)) hud.announce('超越最高海拔紀錄！');
+      // Endless: sinking into the clouds under the lowest kept chunk, or the tide, ends the run.
+      tide.update(dt, run.started, run.bestAltitude);
+      const pit = pitBelow();
+      if (pit && altitudeOf(player.feetY) < pit.killAltitude && run.end()) {
         combo.discard(); // the chain in flight is lost with the fall
-        events.emit('run:fall', { time: run.time, seeds: run.seeds, altitude: run.bestAltitude });
+        events.emit('run:fall', { time: run.time, seeds: run.seeds, altitude: run.bestAltitude, cause: pit.cause });
       }
       // After the move, so a hit's hitstop freezes the player right where the bolt ends;
       // a strike on the step that reached the summit is only scenery.
@@ -586,10 +637,13 @@ async function bootstrap(): Promise<void> {
     onWindChanged: () => wind.rebuild(windSeed(), windLayout()),
     onShowWindChanged: (visible) => (windRenderer.visible = visible),
     onTestJuice: () => juice.onGrappleHit(),
-    onRefillEnergy: () => player.energy.reset(),
-    onPreviewAltitude: (altitude) => {
+    onRefillEnergy: () => {
       run.markAssisted();
+      player.energy.reset();
+    },
+    onPreviewAltitude: (altitude) => {
       previewAt(altitude);
+      run.markAssisted(); // after: the preview may start the run over, which clears the mark
     },
     onWeatherModeChanged: (mode) => (weather.mode = mode),
     onEnvironmentChanged: () => parallax.rebuild(),
@@ -611,11 +665,15 @@ async function bootstrap(): Promise<void> {
       stream?.replant();
       placeSpecialAnchors();
     },
-    onChargeRods: () => specials.chargeRods(),
+    onChargeRods: () => {
+      run.markAssisted();
+      specials.chargeRods();
+    },
     onSwitchMode: (to) => switchMode(to),
     onEndlessChanged: () => {
       if (stream) worldDirty = true; // a fresh endless world from the swamp
     },
+    onTideToggled: () => keepTideChoice(),
     onGoSummit: () => {
       if (stream) return; // endless has no summit
       run.markAssisted();
@@ -640,6 +698,7 @@ async function bootstrap(): Promise<void> {
       refreshBands();
     }
     worldDirty = visualsDirty = false;
+    if (devPanel.visible) checkRules(); // the only place the rules can be changed
 
     // elapsedMS is raw (not capped by the ticker's minFPS); GameLoop does its own clamping.
     const frameMs = ticker.elapsedMS;
@@ -671,13 +730,14 @@ async function bootstrap(): Promise<void> {
     collectibles.render(seedField.spots, (id) => seedField.isCollected(id), summitPoint, simNow);
     specialView.render(specials.spots, config.world.specialAnchors, viewRect, zoom, simNow, simDt);
     cloudSea.render(stream && !stream.hasSwamp ? tree.groundY - stream.floor : null, viewRect, simNow);
+    mistTide.render(tide.active ? tree.groundY - tide.altitude : null, viewRect, simNow);
     airflow.update(simDt, run.has('airflowSight') && player.state === 'gliding');
     airflow.render(wind, renderPlayer.x, renderPlayer.y, simNow);
     hud.render(
       {
         altitude: altitudeOf(player.feetY),
         bestAltitude: run.bestAltitude,
-        summit: hudTop(),
+        summit,
         time: run.time,
         seeds: seedField.spots,
         isCollected: (id) => seedField.isCollected(id),
@@ -689,6 +749,21 @@ async function bootstrap(): Promise<void> {
       app.screen.height,
       frameSeconds,
     );
+    endlessHud.view.visible = stream !== null;
+    if (stream) {
+      endlessHud.render(
+        {
+          altitude: altitudeOf(player.feetY),
+          bestAltitude: run.bestAltitude,
+          record: previousRecord?.altitude ?? null,
+          below: pitBelow(),
+          seeds: seedField.spots,
+          isCollected: (id) => seedField.isCollected(id),
+          assisted: run.assisted,
+        },
+        app.screen.height,
+      );
+    }
     comboHud.render(
       {
         links: combo.links,
@@ -709,7 +784,7 @@ async function bootstrap(): Promise<void> {
       : `— · 總${combo.total} 最長${combo.bestLinks}連`;
     stats.specials = describeSpecials(specials.spots);
     stats.endless = stream
-      ? `無盡 · 樹段 ${stream.chunks.map((c) => c.index).join(',')} · 雲海 ${stream.hasSwamp ? '—' : Math.round(stream.floor)} · 頂 ${Math.round(tree.height)}`
+      ? `無盡 · 樹段 ${stream.chunks.map((c) => c.index).join(',')} · 雲海 ${stream.hasSwamp ? '—' : Math.round(stream.floor)} · 頂 ${Math.round(tree.height)} · 山嵐 ${tide.active ? `${Math.round(tide.altitude)}（${tide.speed.toFixed(1)} px/s）` : '關'}`
       : '經典';
     const speedNow = Math.hypot(player.body.vel.x, player.body.vel.y);
     sound.updateWind(speedNow, weatherAltitude(altitudeOf(player.feetY)), player.state === 'gliding');
@@ -734,13 +809,14 @@ async function bootstrap(): Promise<void> {
   });
 
   // Dev-only handle for automated browser checks (Playwright, Antigravity); not in production builds.
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), specials, combo, world: () => ({ tree, collision }), endless: () => ({ mode, stream, switchMode }), treeStack, app } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), specials, combo, world: () => ({ tree, collision }), endless: () => ({ mode, stream, switchMode, tide, records, previousRecord }), treeStack, app } });
 
   // Preview: stand on the branch closest to an altitude (or on the swamp), camera on it.
   function previewAt(altitude: number): void {
     if (stream) {
-      // Endless: below the cloud floor means a fresh run; above, stream the chunks there first.
-      if (altitude < stream.floor) {
+      // Endless: a run that is over, or an altitude under the clouds or the tide, means a fresh run;
+      // above, stream the chunks there first.
+      if (run.finished || altitude < Math.max(stream.floor, pitBelow()?.altitude ?? 0)) {
         regenerate();
         if (!stream) return;
       }
@@ -750,9 +826,10 @@ async function bootstrap(): Promise<void> {
     let best: { x: number; feetY: number } = { x: config.physics.player.spawnX, feetY: tree.groundY };
     // With the swamp gone, a branch however far is better than a fall into the clouds.
     let bestGap = stream && !stream.hasSwamp ? Infinity : altitude;
+    const pit = pitBelow()?.altitude ?? -Infinity;
     for (const b of tree.branches) {
       const gap = Math.abs(b.altitude - altitude);
-      if (gap >= bestGap) continue;
+      if (gap >= bestGap || b.altitude < pit) continue; // never onto a branch already under the tide
       const mid = Math.floor(b.points.length / 2);
       best = { x: b.points[mid]!.x, feetY: b.points[mid]!.y - b.widths[mid]! / 2 };
       bestGap = gap;
@@ -792,6 +869,11 @@ async function bootstrap(): Promise<void> {
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return; // typing in the DevPanel
     if (e.code === 'Enter' && t?.tagName === 'BUTTON') return; // the focused button acts on Enter itself
+    if (e.code === 'KeyT' && results.offersTide) {
+      e.preventDefault();
+      toggleTide();
+      return;
+    }
     const replay = e.code === 'KeyR' || e.code === 'Enter';
     if (e.code === 'KeyE') {
       e.preventDefault();
@@ -811,7 +893,8 @@ async function bootstrap(): Promise<void> {
 
   // Coming back to a hidden tab should not replay or drop a burst of steps.
   document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) loop.reset();
+    if (document.hidden) saveRun(); // the tab may never come back
+    else loop.reset();
   });
 }
 

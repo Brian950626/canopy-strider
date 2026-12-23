@@ -42,6 +42,7 @@ export type GroundConfig = WorldConfig['ground'];
 export type CameraConfig = WorldConfig['camera'];
 export type SpecialAnchorsConfig = WorldConfig['specialAnchors'];
 export type EndlessConfig = WorldConfig['endless'];
+export type TideConfig = EndlessConfig['tide'];
 
 export type BiomesConfig = typeof biomesJson;
 export type BiomeConfig = BiomesConfig['biomes'][number];

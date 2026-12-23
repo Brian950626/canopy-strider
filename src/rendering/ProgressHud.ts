@@ -22,12 +22,12 @@ export function hudBandAltitude(i: number, summit: number): number {
   return (summit * (i + 0.5)) / HUD_BANDS;
 }
 
-/** m:ss.t, tenths truncated so 59.99 s never shows as 0:60.0. */
 /** The seed counter: collected / total on a classic climb, just the count in endless mode (null). */
 export function seedCounter(collected: number, total: number | null): string {
   return total === null ? `風之種子 ${collected}` : `風之種子 ${collected} / ${total}`;
 }
 
+/** m:ss.t, tenths truncated so 59.99 s never shows as 0:60.0. */
 export function formatTime(seconds: number): string {
   const t = Number.isFinite(seconds) && seconds > 0 ? seconds : 0;
   const tenths = Math.floor(t * 10 + 1e-6);
@@ -52,7 +52,7 @@ export interface HudReading {
   collected: number;
   /** HUD_BANDS biome colours, bottom to top (cached by the caller; see hudBandAltitude). */
   bandColors: readonly number[];
-  /** Endless mode: no seed total (chunks keep coming). */
+  /** Endless mode: no seed total (chunks keep coming), and EndlessHud draws the bar. */
   endless?: boolean;
 }
 
@@ -90,6 +90,15 @@ export class ProgressHud {
   }
 
   render(r: HudReading, screenW: number, screenH: number, dt: number): void {
+    this.bands.visible = this.bar.visible = !r.endless;
+    if (!r.endless) this.drawBar(r, screenH);
+    const s = this.style;
+    this.counter.position.set(s.textX, s.textY);
+    this.counter.text = `${seedCounter(r.collected, r.endless ? null : r.seeds.length)}    ${formatTime(r.time)}`;
+    this.updateBanner(screenW, screenH, dt);
+  }
+
+  private drawBar(r: HudReading, screenH: number): void {
     const s = this.style;
     const top = s.top;
     const bottom = Math.max(top + 1, screenH - s.bottomMargin);
@@ -120,11 +129,6 @@ export class ProgressHud {
     g.moveTo(x - s.bestWidth / 2, best).lineTo(x + s.bestWidth / 2, best).stroke({ width: s.bestStroke, color: parseHex(s.bestColor) });
     g.star(x, top, 5, s.summitRadius, s.summitRadius / 2).fill(parseHex(s.summitColor));
     g.circle(x, progressY(r.altitude, r.summit, top, bottom), s.markerRadius).fill(parseHex(s.markerColor));
-
-    this.counter.position.set(s.textX, s.textY);
-    this.counter.text = `${seedCounter(r.collected, r.endless ? null : r.seeds.length)}    ${formatTime(r.time)}`;
-
-    this.updateBanner(screenW, screenH, dt);
   }
 
   /** Drop any queued or showing banner (new climb). */
