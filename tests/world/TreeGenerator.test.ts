@@ -206,15 +206,16 @@ describe.each(ARCHETYPES)('generateTree (%s)', (id) => {
     });
   });
 
-  it('has a route from the swamp to the top anchors, gliding up the gap updrafts (10 seeds)', () => {
-    for (let seed = 1; seed <= 10; seed++) {
+  it('has a route from the swamp to the top anchors, gliding up the gap updrafts (100 seeds)', () => {
+    for (let seed = 1; seed <= 100; seed++) {
       const tree = generateTree(make((c) => (c.seed = seed)));
       const { highest, top, reach } = climbRoute(tree, true);
       expect(highest, `seed ${seed}: stuck at ${Math.round(highest)} of ${Math.round(top)}`).toBeGreaterThanOrEqual(top - reach);
     }
   });
 
-  it('cannot be climbed past the first gap by grapple alone (the gaps are real)', () => {
+  // Standing, jumping or hanging still, that is: a well pumped swing does fly the real player across.
+  it('leaves no hook across the first gap for a climber without momentum or a glider', () => {
     const tree = generateTree(make());
     const first = tree.terrain.gaps[0];
     if (!first) return; // an archetype with no gaps
@@ -590,6 +591,39 @@ describe('trunkAt', () => {
   it('clamps below the ground and above the top', () => {
     expect(trunkAt(tree, -500).x).toBeCloseTo(tree.trunk[0]!.x, 9);
     expect(trunkAt(tree, 1e9).halfWidth).toBeCloseTo(tree.trunk.at(-1)!.halfWidth, 9);
+  });
+});
+
+describe('the route search keeps up with the real player', () => {
+  const DT = 1 / 60;
+
+  // Firs with a droop among their lowest limbs: the next anchor up is out of reach for a climber
+  // standing in the swamp, but not for one that jumps. A search without the jump called them stuck.
+  it.each([15, 36, 39])('spiral fir seed %i: climbs at least as high as one jump and one hook', (seed) => {
+    const config = createConfig();
+    config.world.archetype = 'spiralFir';
+    config.world.seed = seed;
+    const tree = generateTree(config.world);
+    const { player: size, grapple } = config.physics;
+    const standingReach = grapple.maxRange + size.height / 2;
+    const over = tree.anchors.filter((a) => altitudeOf(tree, a.y) > standingReach).sort((p, q) => q.y - p.y)[0]!;
+
+    const { glide, dash, energy } = config.abilities;
+    const world = new CollisionSystem(tree, config.world.ground);
+    const player = new PlayerEntity({ ...config.physics, glide, dash, energy }, world, tree.anchors);
+    const input = new InputManager(config.physics.input);
+    const step = () => {
+      input.beginStep(DT);
+      player.update(DT, input, over);
+    };
+    player.spawn(over.x, tree.groundY);
+    input.press('jump');
+    for (let t = 0; t < size.jumpSpeed / size.gravity; t += DT) step(); // to the top of the jump
+    input.press('grapple');
+    step();
+    expect(player.anchor?.id).toBe(over.id);
+
+    expect(climbRoute(tree, true).highest).toBeGreaterThanOrEqual(altitudeOf(tree, over.y));
   });
 });
 
