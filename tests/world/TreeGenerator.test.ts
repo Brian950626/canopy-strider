@@ -608,11 +608,11 @@ describe('trunkAt', () => {
   });
 });
 
-describe('the first limbs of a spiral fir', () => {
+describe.each(ARCHETYPES)('the first limbs (%s)', (id) => {
   // A droop down there hid the way up: nothing worth hooking on screen for a climber in the swamp.
   it('rise on both sides (100 seeds)', () => {
     for (let seed = 1; seed <= 100; seed++) {
-      const { branches } = generateTree(worldConfig((c) => (c.seed = seed), 'spiralFir'));
+      const { branches } = generateTree(worldConfig((c) => (c.seed = seed), id));
       for (const side of [-1, 1] as const) {
         expect(branches.find((b) => b.side === side && b.kind !== 'crossbar')!.kind, `seed ${seed} side ${side}`).toBe('limb');
       }
