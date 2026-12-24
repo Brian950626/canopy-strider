@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createConfig } from '../../src/config';
-import { EndlessHud, bandSlices, endlessReadout, hudWindow, windowY, type EndlessReading } from '../../src/rendering/EndlessHud';
+import { EndlessHud, bandSlices, belowReadout, endlessReadout, hudWindow, windowY, type EndlessReading } from '../../src/rendering/EndlessHud';
 
 const styles = () => {
   const { endlessHud, progressHud } = createConfig().render;
@@ -89,6 +89,7 @@ describe('endlessReadout', () => {
 
   it('says nothing about below while the swamp is there and no tide comes', () => {
     expect(endlessReadout(reading({ below: null }), 500)).toMatchObject({ below: '', warn: false });
+    expect(belowReadout(3000, { cause: 'miasma', altitude: 2700 }, 500)).toEqual({ below: '瘴氣在下方 300', warn: true });
   });
 });
 
@@ -112,14 +113,16 @@ describe('EndlessHud', () => {
     expect(calls).toBeGreaterThanOrEqual(first * 2);
   });
 
-  it('starts the bar, record arrow included, below its two text lines', () => {
+  it('starts the bar under the HUD panel, however tall that is', () => {
     const { s, shared } = styles();
     const hud = new EndlessHud(s, shared, () => 0);
-    hud.render(reading({ record: 999999 }), 720);
-    const textBottom = s.textY + s.lineGap + shared.fontSize * 1.3;
-    for (const label of ['endless-bands', 'endless-marks']) {
-      expect(hud.view.getChildByLabel(label)!.getLocalBounds().minY).toBeGreaterThanOrEqual(textBottom);
-    }
+    const topOf = (label: string) => hud.view.getChildByLabel(label)!.getLocalBounds().minY;
+    hud.render(reading({ record: 999999 }), 720, 240);
+    expect(topOf('endless-bands')).toBeGreaterThanOrEqual(240);
+    // The arrow to a record above the window reaches a little over the bar, never as far as the panel.
+    expect(topOf('endless-marks')).toBeGreaterThanOrEqual(240 - s.recordHintSize * 2.5);
+    hud.render(reading({ record: null }), 720);
+    expect(topOf('endless-bands')).toBeCloseTo(s.top, 0);
   });
 
   it("leaves out this run's best while it is above the window", () => {

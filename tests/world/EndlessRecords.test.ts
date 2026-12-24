@@ -32,6 +32,19 @@ describe('EndlessRecords', () => {
     expect(new EndlessRecords(() => storage).best('calm')).toEqual(record(9000, 6, 150, 1200));
   });
 
+  it('starts a new board for the harder rules: older records stay stored but do not count, the tide choice does', () => {
+    const storage = new MemoryStorage();
+    const old = JSON.stringify({ boards: { calm: record(30000), tide: null }, tide: true });
+    storage.setItem('canopy-strider.endless.v1', old);
+    const records = new EndlessRecords(() => storage);
+    expect(records.best('calm')).toBeNull();
+    expect(records.tide).toBe(true);
+    records.save('calm', record(500));
+    expect(storage.getItem('canopy-strider.endless.v1')).toBe(old);
+    records.setTide(false);
+    expect(new EndlessRecords(() => storage).tide).toBe(false);
+  });
+
   it('keeps the higher score of two chains as long', () => {
     const records = new EndlessRecords(() => new MemoryStorage());
     records.save('calm', record(1, 5, 300));

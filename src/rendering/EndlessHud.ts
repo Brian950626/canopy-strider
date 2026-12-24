@@ -1,15 +1,15 @@
 /**
  * Endless mode's climb HUD (screen space, render.config.json `endlessHud`; except for its `top`,
- * the bar's place, size and marks are `progressHud`'s, so both modes look alike). ProgressHud keeps the seed counter,
- * the clock and the banners; this draws what differs without a summit:
+ * the bar's place, size and marks are `progressHud`'s, so both modes look alike). ProgressHud keeps
+ * the banners and HudPanel the numbers; this draws what differs without a summit:
  * - the bar is a window of `span` px that slides with the climber (held at `playerAt` of it),
  *   tinted by the biomes it crosses, with the seeds in it;
  * - a line at the record to beat (a small arrow at the top while it is above the window), and
  *   the tick at this run's best;
- * - the cloud floor, the mist tide or the miasma filling the bar from below;
- * - two lines of text: altitude and record, and how far below the clouds or the tide are.
+ * - the cloud floor, the mist tide or the miasma filling the bar from below.
+ * endlessReadout says the same in words, for HudPanel.
  */
-import { Container, Graphics, Text } from 'pixi.js';
+import { Container, Graphics } from 'pixi.js';
 import type { RenderConfig } from '../config';
 import { parseHex } from '../core/Color';
 import { clamp } from '../core/MathUtils';
@@ -89,8 +89,6 @@ export class EndlessHud {
   private readonly colors = new Map<number, number>();
   private readonly fill = new Graphics({ label: 'endless-fill' });
   private readonly marks = new Graphics({ label: 'endless-marks' });
-  private readonly height = new Text({ text: '' });
-  private readonly below = new Text({ text: '' });
 
   constructor(
     private readonly style: EndlessHudStyle,
@@ -99,22 +97,20 @@ export class EndlessHud {
     private readonly colorAt: (altitude: number) => number,
   ) {
     this.refresh();
-    this.view.addChild(this.bands, this.fill, this.marks, this.height, this.below);
+    this.view.addChild(this.bands, this.fill, this.marks);
   }
 
-  /** Re-read fonts and colours (after a DevPanel edit), and sample the biomes again. */
+  /** Sample the biomes again (after a DevPanel edit). */
   refresh(): void {
-    const h = this.shared;
-    this.height.style = { fontFamily: h.fontFamily, fontSize: h.fontSize, fill: h.textColor };
-    this.below.style = { fontFamily: h.fontFamily, fontSize: h.fontSize, fill: h.textColor };
     this.colors.clear();
     this.bandsKey = '';
   }
 
-  render(r: EndlessReading, screenH: number): void {
+  /** `below`: screen y the bar keeps under, the HUD panel's lower edge. */
+  render(r: EndlessReading, screenH: number, below = 0): void {
     const s = this.style;
     const h = this.shared;
-    const top = s.top;
+    const top = Math.max(s.top, below);
     const bottom = Math.max(top + 1, screenH - h.bottomMargin);
     const w = hudWindow(r.altitude, s.span, s.playerAt);
     this.drawBands(w, top, bottom);
@@ -150,13 +146,6 @@ export class EndlessHud {
       }
     }
     g.circle(h.x, windowY(r.altitude, w, top, bottom), h.markerRadius).fill(parseHex(h.markerColor));
-
-    const text = endlessReadout(r, s.warnGap);
-    this.height.position.set(s.textX, s.textY);
-    this.height.text = text.height;
-    this.below.position.set(s.textX, s.textY + s.lineGap);
-    this.below.text = text.below;
-    this.below.tint = parseHex(text.warn ? s.warnColor : '#ffffff');
   }
 
   private drawBands(w: HudWindow, top: number, bottom: number): void {

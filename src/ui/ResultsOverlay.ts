@@ -9,6 +9,7 @@ import type { RenderConfig } from '../config';
 import type { DefeatCause } from '../core/GameEvents';
 import { formatTime } from '../rendering/ProgressHud';
 import { compareRun, recordOf, type EndlessRecord } from '../world/EndlessRecords';
+import { keycap, splitKey } from './theme';
 
 export interface RunResult {
   /** Classic: reached the summit (the default). Endless: fell into the clouds. */
@@ -122,7 +123,16 @@ export class ResultsOverlay {
     private readonly onToggleTide: () => void = () => {},
   ) {
     this.root.setAttribute('role', 'dialog');
+    this.root.setAttribute('aria-modal', 'true');
     this.root.setAttribute('aria-label', '結算');
+    // Tab goes round the buttons here and never to what is behind.
+    this.root.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      const buttons = [...this.panel.querySelectorAll('button')];
+      const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
+      buttons[(at + (e.shiftKey ? buttons.length - 1 : 1)) % buttons.length]?.focus();
+      e.preventDefault();
+    });
     this.root.style.display = 'none';
     this.root.appendChild(this.panel);
     document.body.appendChild(this.root);
@@ -140,7 +150,7 @@ export class ResultsOverlay {
   /** Show the tide choice for the next run. */
   setTide(on: boolean): void {
     if (!this.tideButton) return;
-    this.tideButton.textContent = tideButtonLabel(on);
+    label(this.tideButton, tideButtonLabel(on));
     this.tideButton.setAttribute('aria-pressed', String(on));
   }
 
@@ -154,13 +164,14 @@ export class ResultsOverlay {
     });
     Object.assign(this.panel.style, {
       width: `${s.width}px`, maxWidth: '90vw', padding: '28px 32px', borderRadius: `${s.radius}px`,
-      background: s.panelColor, color: s.textColor, border: `2px solid ${s.accent}`, boxSizing: 'border-box',
+      background: hexAlpha(s.panelColor, 0.94), color: s.textColor, border: '2px solid var(--cs-wood)', boxSizing: 'border-box',
+      boxShadow: 'inset 0 0 0 1px var(--cs-wood-light), 0 18px 48px rgba(0, 0, 0, 0.55)',
     });
     this.panel.replaceChildren();
 
     const title = document.createElement('h2');
     title.textContent = view.title;
-    Object.assign(title.style, { margin: '0 0 6px', fontSize: `${s.titleSize}px`, color: s.accent, fontWeight: '600' });
+    Object.assign(title.style, { margin: '0 0 6px', fontSize: `${s.titleSize}px`, color: s.accent, fontWeight: '600', fontFamily: 'var(--cs-heading)', letterSpacing: '0.06em' });
     this.panel.appendChild(title);
 
     if (view.badges.length > 0) {
@@ -178,13 +189,14 @@ export class ResultsOverlay {
       dt.style.color = s.mutedColor;
       const dd = document.createElement('dd');
       dd.textContent = value;
+      dd.className = 'cs-num';
       dd.style.margin = '0';
       list.append(dt, dd);
     }
     this.panel.appendChild(list);
 
     const buttons = document.createElement('div');
-    Object.assign(buttons.style, { display: 'flex', gap: '12px' });
+    Object.assign(buttons.style, { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px' });
     const other = result.mode === 'endless' ? '經典模式 (E)' : '無盡模式 (E)';
     buttons.append(this.button('再爬一次 (R)', true, this.onReplay), this.button('換一棵樹 (N)', false, this.onNewTree), this.button(other, false, this.onSwitchMode));
     this.panel.appendChild(buttons);
@@ -206,18 +218,21 @@ export class ResultsOverlay {
     this.root.style.display = 'none';
   }
 
-  private button(label: string, primary: boolean, onClick: () => void): HTMLButtonElement {
-    const s = this.style;
+  private button(name: string, primary: boolean, onClick: () => void): HTMLButtonElement {
     const b = document.createElement('button');
     b.type = 'button';
-    b.textContent = label;
-    Object.assign(b.style, {
-      flex: '1', padding: '10px 14px', borderRadius: '10px', cursor: 'pointer', fontSize: `${s.textSize}px`, fontFamily: s.fontFamily,
-      border: `2px solid ${s.accent}`, background: primary ? s.accent : 'transparent', color: primary ? s.panelColor : s.textColor,
-    });
+    b.className = primary ? 'cs-plaque cs-main' : 'cs-plaque';
+    b.style.fontSize = `${this.style.textSize - 1}px`;
+    label(b, name);
     b.addEventListener('click', onClick);
     return b;
   }
+}
+
+/** A button's text, its key as a keycap. */
+function label(button: HTMLButtonElement, name: string): void {
+  const { text, key } = splitKey(name);
+  button.replaceChildren(text, ...(key ? [keycap(key)] : []));
 }
 
 /** #rrggbb plus alpha as an rgba() string. */

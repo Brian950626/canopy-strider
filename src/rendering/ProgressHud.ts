@@ -3,8 +3,8 @@
  * - a vertical start-to-summit bar on the left, tinted by the biome bands it crosses, with
  *   the player's marker, a tick at the best altitude of this climb and the summit star;
  * - each wind seed as a dot beside the bar at its altitude, filled once collected;
- * - "風之種子 n / N" and the climb clock under the energy bar;
  * - a banner across the top when an ability unlocks (queued if several come at once).
+ * The numbers (seeds, clock, altitude) are HudPanel's.
  */
 import { Container, Graphics, Text } from 'pixi.js';
 import type { RenderConfig } from '../config';
@@ -46,13 +46,13 @@ export interface HudReading {
   altitude: number;
   bestAltitude: number;
   summit: number;
-  time: number;
   seeds: readonly SeedSpot[];
   isCollected: (id: number) => boolean;
-  collected: number;
+  /** Screen y the bar keeps under: the HUD panel's lower edge. */
+  below?: number;
   /** HUD_BANDS biome colours, bottom to top (cached by the caller; see hudBandAltitude). */
   bandColors: readonly number[];
-  /** Endless mode: no seed total (chunks keep coming), and EndlessHud draws the bar. */
+  /** Endless mode: EndlessHud draws the bar. */
   endless?: boolean;
 }
 
@@ -63,25 +63,28 @@ export class ProgressHud {
   private bandsKey = '';
   private bandsColors: readonly number[] | null = null;
   private readonly bar = new Graphics({ label: 'progress-bar' });
-  private readonly counter: Text;
   private readonly banner: Text;
   private readonly queue: string[] = [];
   private bannerAge = Infinity;
 
   constructor(private readonly style: HudStyle) {
-    this.counter = new Text({ text: '' });
     this.banner = new Text({ text: '' });
     this.applyStyle();
     this.banner.anchor.set(0.5);
     this.banner.alpha = 0;
-    this.view.addChild(this.bands, this.bar, this.counter, this.banner);
+    this.view.addChild(this.bands, this.bar, this.banner);
   }
 
   /** Re-read fonts and text colours from the config (after a DevPanel edit). */
   applyStyle(): void {
     const s = this.style;
-    this.counter.style = { fontFamily: s.fontFamily, fontSize: s.fontSize, fill: s.textColor };
-    this.banner.style = { fontFamily: s.fontFamily, fontSize: s.bannerFontSize, fill: s.bannerColor, fontWeight: '600' };
+    this.banner.style = {
+      fontFamily: s.fontFamily,
+      fontSize: s.bannerFontSize,
+      fill: s.bannerColor,
+      fontWeight: '600',
+      stroke: { color: s.trackColor, width: 5, join: 'round' },
+    };
   }
 
   /** Show a banner (after any that are still showing). */
@@ -92,15 +95,12 @@ export class ProgressHud {
   render(r: HudReading, screenW: number, screenH: number, dt: number): void {
     this.bands.visible = this.bar.visible = !r.endless;
     if (!r.endless) this.drawBar(r, screenH);
-    const s = this.style;
-    this.counter.position.set(s.textX, s.textY);
-    this.counter.text = `${seedCounter(r.collected, r.endless ? null : r.seeds.length)}    ${formatTime(r.time)}`;
     this.updateBanner(screenW, screenH, dt);
   }
 
   private drawBar(r: HudReading, screenH: number): void {
     const s = this.style;
-    const top = s.top;
+    const top = Math.max(s.top, r.below ?? 0);
     const bottom = Math.max(top + 1, screenH - s.bottomMargin);
     const x = s.x;
     const key = `${x}|${top}|${bottom}|${s.width}|${s.cornerRadius}|${s.trackColor}|${s.trackAlpha}|${s.bandAlpha}`;

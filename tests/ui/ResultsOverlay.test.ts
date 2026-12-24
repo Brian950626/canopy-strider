@@ -143,3 +143,21 @@ describe('tideButtonLabel', () => {
     expect(tideButtonLabel(false)).toBe('山嵐潮汐：關 (T)');
   });
 });
+
+describe('summarizeRun after a defeat', () => {
+  const run = { time: 80, seeds: 3, total: 12, abilities: [], best: 100, altitude: 4210.6, summit: 9233 };
+
+  it('says what ended a classic climb and how far it got, and never sets a best time', () => {
+    const view = summarizeRun({ ...run, cause: 'hp' });
+    expect(view.title).toBe('傷重力竭');
+    expect(view.rows[0]).toEqual(['最高海拔', '4211 / 9233']);
+    expect(view.rows).toContainEqual(['本棵樹最佳', '1:40.0']);
+    expect(view.badges).toEqual([]);
+    expect(summarizeRun({ ...run, cause: 'miasma' }).title).toBe('沒入瘴氣');
+  });
+
+  it('names the same causes in endless mode', () => {
+    expect(summarizeRun({ ...run, mode: 'endless', cause: 'hp' }).title).toBe('傷重力竭');
+    expect(summarizeRun({ ...run, mode: 'endless', cause: 'miasma' }).title).toBe('沒入瘴氣');
+  });
+});

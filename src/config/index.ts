@@ -32,7 +32,7 @@ export type GlideConfig = AbilitiesConfig['glide'];
 export type DashConfig = AbilitiesConfig['dash'];
 export type EnergyConfig = AbilitiesConfig['energy'];
 export type FeelConfig = AbilitiesConfig['feel'];
-export type EnergyBarConfig = AbilitiesConfig['energyBar'];
+export type UiConfig = RenderConfig['ui'];
 
 export type WorldConfig = typeof worldJson;
 /** Tree archetypes (world.config.json `archetypes`); all share the same keys. */

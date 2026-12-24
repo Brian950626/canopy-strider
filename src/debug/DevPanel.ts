@@ -388,25 +388,6 @@ const SEED_RANGES: Record<string, Range> = {
   liftInset: [0, 500, 5], // a lift seed stays this far inside its gap (at most half of it)
 };
 
-const ENERGY_BAR_RANGES: Record<string, Range> = {
-  x: [0, 1200, 1],
-  y: [0, 1200, 1],
-  width: [40, 800, 1],
-  height: [4, 60, 1],
-  cornerRadius: [0, 30, 0.5],
-  trackAlpha: [0, 1, 0.01],
-  glowLayers: [0, 8, 1],
-  glowSpread: [0, 20, 0.5],
-  glowAlpha: [0, 1, 0.01],
-  tickWidth: [0, 8, 0.5],
-  cooldownAlpha: [0, 1, 0.01],
-  flashDecay: [0, 20, 0.1],
-  deniedShake: [0, 30, 0.5],
-  smoothing: [0, 40, 0.5],
-  pulseSpeed: [0, 20, 0.1],
-  pulseAmount: [0, 1, 0.01],
-};
-
 /** Survival, hazards and buffs: what a slider guessed from the value would get wrong. */
 const SURVIVAL_RANGES = {
   stamina: { max: [10, 400, 5], holdFrom: [0, 100, 1], airDelay: [0, 3, 0.05] },
@@ -673,6 +654,7 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
   streamView: { bodyAlpha: ALPHA, bodyLayers: [0, 6, 1], alpha: ALPHA, murkAlpha: ALPHA, haloAlpha: ALPHA, murkHaloAlpha: ALPHA, spacing: [30, 800, 5], headAngle: [0.1, 1.4, 0.01], lanes: [1, 7, 1], laneSpread: ALPHA },
   buffView: { plateAlpha: ALPHA, glowAlpha: ALPHA, glyphScale: [0.2, 1.6, 0.01] },
   hazardView: { rimAlpha: ALPHA, wingAlpha: ALPHA, warnAlpha: ALPHA, warnBand: ALPHA, warnDash: [2, 200, 1], warnGap: [2, 200, 1] },
+  ui: { panelAlpha: ALPHA, edgeAlpha: ALPHA, midAt: ALPHA, lowAt: ALPHA, hurtEdgeAlpha: ALPHA, width: [180, 480, 1], fontSize: [10, 24, 1], smallSize: [9, 20, 1], barHeight: [4, 30, 1], flashTime: [0, 2, 0.05] },
   muteButton: { alpha: ALPHA, iconScale: [0.1, 1, 0.01], size: [16, 120, 1], radius: [0, 60, 1] },
   treeDecor: {
     canopyBackAlpha: ALPHA,
@@ -795,9 +777,6 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     seedRadius: [1, 12, 0.5],
     seedStroke: [0, 6, 0.5],
     summitRadius: [1, 20, 0.5],
-    fontSize: [8, 40, 1],
-    textX: [0, 800, 1],
-    textY: [0, 800, 1],
     bannerFontSize: [8, 80, 1],
     bannerY: ALPHA,
     bannerTime: [0.2, 8, 0.1],
@@ -1089,7 +1068,6 @@ export class DevPanel {
     bindValues(f.addFolder({ title: 'dash', expanded: false }), a.dash, DASH_RANGES, noop);
     bindValues(f.addFolder({ title: 'energy', expanded: false }), a.energy, ENERGY_RANGES, noop);
     bindValues(f.addFolder({ title: 'feel (shake, squash)', expanded: false }), a.feel, DASH_FEEL_RANGES, noop);
-    bindValues(f.addFolder({ title: 'energy bar', expanded: false }), a.energyBar, ENERGY_BAR_RANGES, noop);
   }
 
   /** Health, stamina, the miasma, difficulty, hazards, buffs and air streams (three config files). */

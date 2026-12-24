@@ -1,4 +1,4 @@
-import type { Graphics } from 'pixi.js';
+import { TextureSource, type Graphics } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import { createConfig } from '../../src/config';
 import { TreeStack } from '../../src/rendering/TreeStack';
@@ -28,6 +28,17 @@ describe('TreeStack', () => {
     stack.sync(chunks, paletteAt, config.world.ground);
     expect(stack.indices).toEqual([0, 1, 2]);
     expect(stack.view.children[0]).toBe(first); // kept, not redrawn
+  });
+
+  it('makes no texture when a new species arrives in the middle of a climb: that would drop frames', () => {
+    const { config, chunks, paletteAt, stack } = setup(3);
+    expect(new Set(chunks.map((c) => c.tree.archetype)).size).toBeGreaterThan(1);
+    Object.assign(config.render.treeDecor, { needleShade: 0.9, leafSoftness: 0.7 }); // looks no other test has made yet
+    const made = () => new TextureSource().uid; // each new source takes the next number
+    stack.redraw(chunks.slice(0, 1), paletteAt, config.world.ground);
+    const before = made();
+    stack.sync(chunks, paletteAt, config.world.ground);
+    expect(made() - before - 1).toBe(0);
   });
 
   it('destroys a recycled chunk', () => {

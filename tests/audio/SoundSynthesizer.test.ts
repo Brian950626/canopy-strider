@@ -555,6 +555,35 @@ describe('special anchor and combo voices', () => {
     expect(highBankNodes).toBeGreaterThan(lowBankNodes);
   });
 
+  it('routes survival events in connect(bus): hurt, slip, hazards, buffs, streams and defeat', () => {
+    const synth = new SoundSynthesizer(makeConfig(), () => null);
+    const bus = new EventBus<GameEvents>();
+    const names = ['playHurt', 'playShieldBreak', 'playSlip', 'playLeechCling', 'playRockWarn', 'playRockImpact', 'playBuff', 'playBuffEnd', 'playStreamEnter', 'playDefeat'] as const;
+    const spies = names.map((name) => vi.spyOn(synth, name));
+    const off = synth.connect(bus);
+    const at = { x: 0, y: 0 };
+    const all = () => {
+      bus.emit('player:hurt', { ...at, dir: 1, amount: 20, share: 0.2, source: 'beetle' });
+      bus.emit('shield:break', at);
+      bus.emit('stamina:slip', at);
+      bus.emit('leech:cling', { ...at, count: 1 });
+      bus.emit('rock:warn', at);
+      bus.emit('rock:impact', { ...at, nearness: 0.5 });
+      bus.emit('rock:impact', { ...at, nearness: 0 }); // too far off to hear
+      bus.emit('buff:gain', { id: 'longHook', index: 2, ...at });
+      bus.emit('buff:end', { id: 'longHook' });
+      bus.emit('stream:enter', at);
+      bus.emit('run:fall', { time: 1, seeds: 0, altitude: 0, cause: 'hp' });
+    };
+    all();
+    spies.forEach((spy, i) => expect(spy, names[i]).toHaveBeenCalledTimes(1));
+    expect(spies[0]).toHaveBeenCalledWith(0.2);
+    expect(spies[6]).toHaveBeenCalledWith(2);
+    off();
+    all();
+    spies.forEach((spy, i) => expect(spy, names[i]).toHaveBeenCalledTimes(1));
+  });
+
   it('routes special anchor and combo events in connect(bus) and stops after unsubscribe', () => {
     const synth = new SoundSynthesizer(makeConfig(), () => null);
     const creakSpy = vi.spyOn(synth, 'playDeadwoodCreak');
@@ -702,5 +731,386 @@ describe('special anchor and combo voices', () => {
         }).not.toThrow();
       }
     }
+  });
+});
+
+describe('survival, hazard, buff and defeat voices', () => {
+  interface TrackedNode {
+    kind: string;
+    disconnected: boolean;
+  }
+
+  interface TrackedSource extends TrackedNode {
+    started: boolean;
+    stopped: boolean;
+    end: () => void;
+  }
+
+  /** AudioContext stand-in that tracks node creation, source starts and onended cleanup. */
+  function trackingContext(state: AudioContextState) {
+    const nodes: TrackedNode[] = [];
+    const sources: TrackedSource[] = [];
+    const oscFreqs: number[][] = [];
+
+    const param = (recordSet?: number[]) => {
+      const p = {
+        value: 0,
+        setValueAtTime: (value: number, startTime: number) => {
+          if (!Number.isFinite(value) || !Number.isFinite(startTime) || startTime < 0) {
+            throw new RangeError(`Invalid setValueAtTime(${value}, ${startTime})`);
+          }
+          recordSet?.push(value);
+          return p;
+        },
+        setTargetAtTime: (target: number, startTime: number, timeConstant: number) => {
+          if (
+            !Number.isFinite(target) ||
+            !Number.isFinite(startTime) ||
+            !Number.isFinite(timeConstant) ||
+            timeConstant <= 0
+          ) {
+            throw new RangeError(`Invalid setTargetAtTime(${target}, ${startTime}, ${timeConstant})`);
+          }
+          return p;
+        },
+        exponentialRampToValueAtTime: (value: number, endTime: number) => {
+          if (!Number.isFinite(value) || value <= 0 || !Number.isFinite(endTime) || endTime < 0) {
+            throw new RangeError(`Invalid exponentialRampToValueAtTime(${value}, ${endTime})`);
+          }
+          return p;
+        },
+        linearRampToValueAtTime: () => p,
+        cancelScheduledValues: () => p,
+      };
+      return p;
+    };
+
+    const makeNode = (kind: string, extra: object = {}) => {
+      const record: TrackedNode = { kind, disconnected: false };
+      nodes.push(record);
+      return {
+        connect: () => undefined,
+        disconnect: () => {
+          record.disconnected = true;
+        },
+        ...extra,
+      };
+    };
+
+    const makeSource = (kind: string, extra: object = {}) => {
+      let onendedHandler: (() => void) | null = null;
+      const record: TrackedSource = {
+        kind,
+        disconnected: false,
+        started: false,
+        stopped: false,
+        end: () => {
+          onendedHandler?.();
+        },
+      };
+      nodes.push(record);
+      sources.push(record);
+      return {
+        connect: () => undefined,
+        disconnect: () => {
+          record.disconnected = true;
+        },
+        start: (when?: number, offset?: number) => {
+          if (when !== undefined && (!Number.isFinite(when) || when < 0)) {
+            throw new RangeError(`Invalid start when(${when})`);
+          }
+          if (offset !== undefined && (!Number.isFinite(offset) || offset < 0)) {
+            throw new RangeError(`Invalid start offset(${offset})`);
+          }
+          record.started = true;
+        },
+        stop: (when?: number) => {
+          if (when !== undefined && (!Number.isFinite(when) || when < 0)) {
+            throw new RangeError(`Invalid stop when(${when})`);
+          }
+          record.stopped = true;
+        },
+        get onended() {
+          return onendedHandler;
+        },
+        set onended(fn: (() => void) | null) {
+          onendedHandler = fn;
+        },
+        ...extra,
+      };
+    };
+
+    const ctx = {
+      state,
+      currentTime: 0,
+      sampleRate: 8000,
+      destination: {},
+      resume: () => Promise.resolve(),
+      createGain: () => makeNode('gain', { gain: param() }),
+      createBiquadFilter: () =>
+        makeNode('filter', { type: 'lowpass', frequency: param(), Q: param() }),
+      createOscillator: () => {
+        const freqs: number[] = [];
+        oscFreqs.push(freqs);
+        return makeSource('osc', { type: 'sine', frequency: param(freqs) });
+      },
+      createStereoPanner: () => makeNode('pan', { pan: param() }),
+      createBufferSource: () => makeSource('source', { buffer: null, loop: false }),
+      createBuffer: (_channels: number, length: number, rate: number) => ({
+        duration: length / rate,
+        getChannelData: () => new Float32Array(length),
+      }),
+    };
+
+    return {
+      ctx: ctx as unknown as AudioContext,
+      nodes,
+      sources,
+      oscFreqs,
+      advanceTime: (dt: number) => {
+        ctx.currentTime += dt;
+      },
+    };
+  }
+
+  const allSurvivalVoices: Array<[string, (synth: SoundSynthesizer) => void]> = [
+    ['playHurt', (s) => s.playHurt(0.5)],
+    ['playShieldBreak', (s) => s.playShieldBreak()],
+    ['playSlip', (s) => s.playSlip()],
+    ['playLeechCling', (s) => s.playLeechCling()],
+    ['playLeechShake', (s) => s.playLeechShake()],
+    ['playRockWarn', (s) => s.playRockWarn()],
+    ['playRockImpact', (s) => s.playRockImpact(0.8)],
+    ['playBuff', (s) => s.playBuff(0)],
+    ['playBuffEnd', (s) => s.playBuffEnd()],
+    ['playStreamEnter', (s) => s.playStreamEnter()],
+    ['playDefeat', (s) => s.playDefeat()],
+  ];
+
+  it('does nothing before unlock and while suspended for every survival sound', () => {
+    const createContext = vi.fn(() => null);
+    const ununlocked = new SoundSynthesizer(makeConfig(), createContext);
+    for (const [, play] of allSurvivalVoices) {
+      expect(() => play(ununlocked)).not.toThrow();
+    }
+    expect(createContext).not.toHaveBeenCalled();
+
+    const suspended = trackingContext('suspended');
+    const suspendedSynth = new SoundSynthesizer(makeConfig(), () => suspended.ctx);
+    suspendedSynth.unlock();
+    const baseNodes = suspended.nodes.length;
+    const baseSources = suspended.sources.length;
+    for (const [, play] of allSurvivalVoices) {
+      play(suspendedSynth);
+    }
+    expect(suspended.nodes.length).toBe(baseNodes);
+    expect(suspended.sources.length).toBe(baseSources);
+  });
+
+  it('starts at least one source after unlock and disconnects every node on ended for each sound', () => {
+    const fake = trackingContext('running');
+    const synth = new SoundSynthesizer(makeConfig(), () => fake.ctx);
+    synth.unlock();
+
+    for (const [name, play] of allSurvivalVoices) {
+      const beforeNodes = fake.nodes.length;
+      const beforeSources = fake.sources.length;
+      play(synth);
+
+      const createdNodes = fake.nodes.slice(beforeNodes);
+      const createdSources = fake.sources.slice(beforeSources);
+      expect(createdSources.length, `${name} should create at least one source`).toBeGreaterThan(0);
+      for (const source of createdSources) {
+        expect(source.started, `${name} source should start`).toBe(true);
+        expect(source.stopped, `${name} source should schedule stop`).toBe(true);
+      }
+
+      for (const source of createdSources) {
+        source.end();
+      }
+      for (const node of createdNodes) {
+        expect(node.disconnected, `${name} ${node.kind} node should disconnect on ended`).toBe(true);
+      }
+    }
+  });
+
+  it('scales playHurt lower in pitch for larger hit-point shares', () => {
+    const fake = trackingContext('running');
+    const synth = new SoundSynthesizer(makeConfig(), () => fake.ctx);
+    synth.unlock();
+
+    const smallIdx = fake.oscFreqs.length;
+    synth.playHurt(0.1);
+    const smallStartFreq = fake.oscFreqs[smallIdx][0];
+
+    const largeIdx = fake.oscFreqs.length;
+    synth.playHurt(0.95);
+    const largeStartFreq = fake.oscFreqs[largeIdx][0];
+
+    expect(largeStartFreq).toBeLessThan(smallStartFreq);
+  });
+
+  it('makes no sound for playRockImpact(0) or non-positive/NaN nearness, and plays when positive', () => {
+    const fake = trackingContext('running');
+    const synth = new SoundSynthesizer(makeConfig(), () => fake.ctx);
+    synth.unlock();
+
+    const baseNodes = fake.nodes.length;
+    const baseSources = fake.sources.length;
+    synth.playRockImpact(0);
+    synth.playRockImpact(-0.5);
+    synth.playRockImpact(Number.NaN);
+    synth.playRockImpact(Number.NEGATIVE_INFINITY);
+    expect(fake.nodes.length).toBe(baseNodes);
+    expect(fake.sources.length).toBe(baseSources);
+
+    synth.playRockImpact(0.6);
+    expect(fake.sources.length).toBeGreaterThan(baseSources);
+  });
+
+  it('wraps playBuff index across the scale and survives negative and NaN indices', () => {
+    const fake = trackingContext('running');
+    const config = makeConfig();
+    const synth = new SoundSynthesizer(config, () => fake.ctx);
+    synth.unlock();
+
+    const scaleLen = config.buff.scaleSemitones.length;
+    const rootFreqFor = (index: number): number => {
+      const before = fake.oscFreqs.length;
+      synth.playBuff(index);
+      expect(fake.oscFreqs.length).toBeGreaterThan(before);
+      return fake.oscFreqs[before][0];
+    };
+
+    const atZero = rootFreqFor(0);
+    const atOne = rootFreqFor(1);
+    const atWrapped = rootFreqFor(scaleLen);
+    const atLast = rootFreqFor(scaleLen - 1);
+    const atMinusOne = rootFreqFor(-1);
+    const atNaN = rootFreqFor(Number.NaN);
+
+    expect(atOne).toBeGreaterThan(atZero);
+    expect(atWrapped).toBeCloseTo(atZero, 10);
+    expect(atMinusOne).toBeCloseTo(atLast, 10);
+    expect(atNaN).toBeCloseTo(atZero, 10);
+  });
+
+  it('honours minInterval in playStreamEnter', () => {
+    const fake = trackingContext('running');
+    const config = makeConfig();
+    const synth = new SoundSynthesizer(config, () => fake.ctx);
+    synth.unlock();
+
+    const beforeFirst = fake.sources.length;
+    synth.playStreamEnter();
+    const afterFirst = fake.sources.length;
+    expect(afterFirst).toBeGreaterThan(beforeFirst);
+
+    // Within minInterval: suppressed.
+    fake.advanceTime(config.streamEnter.minInterval * 0.5);
+    synth.playStreamEnter();
+    expect(fake.sources.length).toBe(afterFirst);
+
+    // Past minInterval: plays again.
+    fake.advanceTime(config.streamEnter.minInterval);
+    synth.playStreamEnter();
+    expect(fake.sources.length).toBeGreaterThan(afterFirst);
+  });
+
+  it('never throws with hostile config values, hostile arguments or oversized arrays', () => {
+    const survivalSections = [
+      'hurt',
+      'shieldBreak',
+      'slip',
+      'leechCling',
+      'leechShake',
+      'rockWarn',
+      'rockImpact',
+      'buff',
+      'buffEnd',
+      'streamEnter',
+      'defeat',
+    ] as const;
+
+    const fillHostile = (cfg: AudioConfig, value: number, keepGainsPositive: boolean): void => {
+      for (const section of survivalSections) {
+        const record = cfg[section] as Record<string, number | number[]>;
+        for (const key of Object.keys(record)) {
+          const current = record[key];
+          if (Array.isArray(current)) {
+            record[key] = current.map(() => value);
+          } else if (keepGainsPositive && key.toLowerCase().includes('gain')) {
+            record[key] = 0.2;
+          } else {
+            record[key] = value;
+          }
+        }
+      }
+    };
+
+    const hostileValues = [
+      0,
+      -10,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+      1e308,
+    ];
+
+    for (const val of hostileValues) {
+      for (const keepGainsPositive of [false, true]) {
+        const fake = trackingContext('running');
+        const cfg = makeConfig((c) => fillHostile(c, val, keepGainsPositive));
+        const synth = new SoundSynthesizer(cfg, () => fake.ctx);
+        synth.unlock();
+        expect(() => {
+          synth.playHurt(val);
+          synth.playShieldBreak();
+          synth.playSlip();
+          synth.playLeechCling();
+          synth.playLeechShake();
+          synth.playRockWarn();
+          synth.playRockImpact(val);
+          synth.playBuff(val);
+          synth.playBuffEnd();
+          synth.playStreamEnter();
+          synth.playDefeat();
+        }).not.toThrow();
+      }
+    }
+
+    // Empty arrays and oversized arrays are safe and capped.
+    const emptyFake = trackingContext('running');
+    const emptyCfg = makeConfig((c) => {
+      c.rockWarn.tickDelays = [];
+      c.rockWarn.tickFrequencies = [];
+      c.buff.scaleSemitones = [];
+      c.defeat.chordSemitones = [];
+    });
+    const emptySynth = new SoundSynthesizer(emptyCfg, () => emptyFake.ctx);
+    emptySynth.unlock();
+    expect(() => {
+      emptySynth.playRockWarn();
+      emptySynth.playBuff(2);
+      emptySynth.playDefeat();
+    }).not.toThrow();
+
+    const hugeFake = trackingContext('running');
+    const hugeCfg = makeConfig((c) => {
+      c.rockWarn.tickDelays = Array.from({ length: 100 }, (_, i) => i * 0.05);
+      c.rockWarn.tickFrequencies = Array.from({ length: 100 }, () => 1500);
+      c.defeat.chordSemitones = Array.from({ length: 100 }, (_, i) => i);
+    });
+    const hugeSynth = new SoundSynthesizer(hugeCfg, () => hugeFake.ctx);
+    hugeSynth.unlock();
+
+    const beforeWarn = hugeFake.sources.length;
+    hugeSynth.playRockWarn();
+    expect(hugeFake.sources.length - beforeWarn).toBeLessThanOrEqual(16);
+
+    const beforeDefeat = hugeFake.sources.length;
+    hugeSynth.playDefeat();
+    // At most 16 FM bells (carrier + modulator each) plus 1 noise swell.
+    expect(hugeFake.sources.length - beforeDefeat).toBeLessThanOrEqual(33);
   });
 });

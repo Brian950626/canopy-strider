@@ -99,30 +99,5 @@
     "shieldTrauma": 0.3,
     "slipTrauma": 0.18,
     "rockTrauma": 0.35
-  },
-  "energyBar": {
-    "x": 24,
-    "y": 24,
-    "width": 220,
-    "height": 14,
-    "cornerRadius": 7,
-    "trackColor": "#0d1a17",
-    "trackAlpha": 0.75,
-    "fillColor": "#7fe8c8",
-    "fillShade": "#2f9f86",
-    "glowColor": "#9dffe0",
-    "glowAlpha": 0.55,
-    "tickColor": "#0d1a17",
-    "tickWidth": 2,
-    "cooldownAlpha": 0.45,
-    "flashColor": "#ffffff",
-    "deniedColor": "#ff6b5a",
-    "flashDecay": 4,
-    "deniedShake": 6,
-    "smoothing": 12,
-    "pulseSpeed": 3,
-    "pulseAmount": 0.25,
-    "glowLayers": 3,
-    "glowSpread": 4
   }
 }

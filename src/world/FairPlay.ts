@@ -11,7 +11,7 @@ import type { GameConfig } from '../config';
  */
 export function gameplaySignature(config: GameConfig): string {
   const { seed: _seed, archetype: _archetype, camera: _camera, endless, ...world } = config.world;
-  const { feel: _feel, energyBar: _energyBar, ...abilities } = config.abilities;
+  const { feel: _feel, ...abilities } = config.abilities;
   const { enabled: _enabled, ...tide } = endless.tide;
   return JSON.stringify([config.physics, config.weather, world, { ...endless, tide }, abilities, config.survival, config.hazards, config.buffs]);
 }

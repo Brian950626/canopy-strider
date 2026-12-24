@@ -42,6 +42,21 @@ describe('WeatherSystem', () => {
     expect(weather.mist).toBe(0);
   });
 
+  it('snows in the thin air over the storm, and can be forced on or off', () => {
+    const { weather, settings } = make();
+    weather.update(DT, settings.snow.fromAltitude - settings.snow.edge, 0);
+    expect(weather.snow).toBe(0);
+    weather.update(DT, settings.snow.fromAltitude + settings.snow.edge, 0);
+    expect(weather.snow).toBeCloseTo(1, 9);
+    expect(weather.murk).toBeCloseTo(1, 9);
+    weather.mode = 'clear';
+    weather.update(DT, 9000, 0);
+    expect(weather.murk).toBe(0);
+    weather.mode = 'snow';
+    weather.update(DT, 0, 0);
+    expect([weather.mist, weather.storm, weather.snow]).toEqual([0, 0, 1]);
+  });
+
   it('makes surfaces slippery inside the storm band', () => {
     const { weather, settings } = make();
     const s = settings.storm;

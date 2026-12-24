@@ -39,7 +39,7 @@ describe('seedCounter', () => {
 
 describe('ProgressHud in endless mode', () => {
   const reading = (endless: boolean) => ({
-    altitude: 100, bestAltitude: 100, summit: 5000, time: 1, seeds: [], isCollected: () => false, collected: 0, bandColors: [], endless,
+    altitude: 100, bestAltitude: 100, summit: 5000, seeds: [], isCollected: () => false, bandColors: [], endless,
   });
 
   it('leaves the bar to EndlessHud and brings it back for a classic climb', () => {

@@ -19,6 +19,12 @@ describe('gameplaySignature', () => {
     expect(after((c) => (c.world.specialAnchors.rodCount += 1))).not.toBe(shipped);
   });
 
+  it('changes with health, hazards and buffs too', () => {
+    expect(after((c) => (c.survival.health.max = 500))).not.toBe(shipped);
+    expect(after((c) => (c.hazards.beetle.damage = 0))).not.toBe(shipped);
+    expect(after((c) => (c.buffs.kinds.dewFlask.time = 60))).not.toBe(shipped);
+  });
+
   it('is the shipped one again once the change is undone', () => {
     const undone = after((c) => {
       c.world.endless.tide.delay = 180;
@@ -36,7 +42,7 @@ describe('gameplaySignature', () => {
       c.render.mistTide.alpha = 0.1;
       c.audio.master.volume = 0;
       c.abilities.feel.seedTrauma = 0;
-      c.abilities.energyBar.width += 10;
+      c.render.ui.width += 10;
     });
     expect(same).toBe(shipped);
   });

@@ -120,3 +120,12 @@ npm run slice -- <精靈表.png> scripts/aoi.sheet.json run
 第二行只切 `run` 那一列，其他動作的圖完全不動；要切幾種就在後面寫幾個名字。
 
 會切出 16 張單格透明 PNG，直接放進 `public/assets/characters/aoi/`（同名的會被蓋掉）。它會去掉殘留的底色和雜點、讓超出格線的部分留在自己那格，並把每一列對齊，角色不會抖。換一張精靈表時，改 `scripts/aoi.sheet.json` 裡的位置就好。
+
+## 放圖後的檢查與壓縮
+
+```
+npm run assets:check
+npm run assets:optimize
+```
+
+第一行檢查檔名、尺寸、透明度、接縫和大小；第二行只試算能省多少，不會改檔（要寫入才加 `-- --write`，原檔會先備份）。完整說明在 `docs/ASSET_PIPELINE_AND_SHELL.md`。

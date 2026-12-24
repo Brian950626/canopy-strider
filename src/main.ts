@@ -25,7 +25,6 @@ import { UpdraftRenderer } from './rendering/UpdraftRenderer';
 import { AmbientParticles } from './rendering/AmbientParticles';
 import { Camera } from './rendering/Camera';
 import { CollectibleRenderer } from './rendering/CollectibleRenderer';
-import { EnergyBar } from './rendering/EnergyBar';
 import { BackdropPass } from './rendering/BackdropPass';
 import { BuffRenderer } from './rendering/BuffRenderer';
 import { HazardRenderer } from './rendering/HazardRenderer';
@@ -33,12 +32,14 @@ import { StreamRenderer } from './rendering/StreamRenderer';
 import { JuicyEffects } from './rendering/JuicyEffects';
 import { ParallaxBackground } from './rendering/ParallaxBackground';
 import { HUD_BANDS, ProgressHud, formatTime, hudBandAltitude } from './rendering/ProgressHud';
+import { HudPanel } from './ui/HudPanel';
 import { ResultsOverlay, type RunResult } from './ui/ResultsOverlay';
+import { applyTheme } from './ui/theme';
 import { WeatherRenderer } from './rendering/WeatherRenderer';
 import { PlayerRenderer } from './rendering/PlayerRenderer';
 import { TreeStack } from './rendering/TreeStack';
 import { CloudSeaRenderer } from './rendering/CloudSeaRenderer';
-import { EndlessHud } from './rendering/EndlessHud';
+import { EndlessHud, belowReadout, endlessReadout, type EndlessReading } from './rendering/EndlessHud';
 import { HazeRenderer } from './rendering/HazeRenderer';
 import { WindRenderer } from './rendering/WindRenderer';
 import { BiomeManager } from './world/BiomeManager';
@@ -56,7 +57,7 @@ import { EndlessBiomes } from './world/EndlessBiomes';
 import { EndlessRecords, RecordChase, recordOf, type EndlessBoard, type EndlessRecord } from './world/EndlessRecords';
 import { gameplaySignature } from './world/FairPlay';
 import { MistTide, fallSurface } from './world/MistTide';
-import { difficultyAt } from './world/Difficulty';
+import { difficultyAt, tierAt } from './world/Difficulty';
 import { lowestSurface } from './world/KillPlane';
 import { SurvivalSystem, type Stretch, type SurvivalWorld } from './world/SurvivalSystem';
 
@@ -77,6 +78,8 @@ const PREVIEW_STREAM_STEPS = 64;
 const TEST_HIT = 22;
 /** Wind strength and breeze change slowly with height: one answer for this many px. */
 const WIND_CACHE_STEP = 8;
+/** The altitude bar stands this far under the HUD panel (room for its star or arrow). */
+const BAR_GAP = 26;
 /** Endless mode: the camera may look this far below the cloud floor. */
 const CLOUD_VIEW_MARGIN = 600;
 /** Any of these pressed starts the climb clock. */
@@ -96,6 +99,7 @@ async function bootstrap(): Promise<void> {
     background: startPalette.background,
   });
   document.body.appendChild(app.canvas);
+  applyTheme(config.render.ui);
 
   // Optional pictures (public/assets/). The game never waits for them: a slot without one is drawn.
   const assets = new AssetLoader(config.assets, assetFiles, pixiPictures);
@@ -276,10 +280,9 @@ async function bootstrap(): Promise<void> {
   window.addEventListener('pointerdown', unlockAudio);
   window.addEventListener('keydown', unlockAudio);
 
-  // HUD in screen space, on the stage rather than the world, so shake never moves it.
-  const energyBar = new EnergyBar(config.abilities.energyBar, energy);
-  energyBar.connect(events);
-  app.stage.addChild(energyBar.view);
+  // HUD in screen space, so shake never moves it: the climber's state in the page, bars on the stage.
+  const panel = new HudPanel(config.render.ui, config.buffs.kinds);
+  panel.connect(events);
 
   // The climb: wind seeds to collect, abilities they unlock, the summit goal and results.
   const collectibles = new CollectibleRenderer(config.render.seedView, config.render.summitBeacon);
@@ -405,6 +408,7 @@ async function bootstrap(): Promise<void> {
     specialView.reset();
     player.setAnchors(specials.hookable);
     survival.reset();
+    panel.reset();
     tide.reset(stream !== null && tideConfig.enabled);
     previousRecord = stream ? records.best(board()) : null;
     chase.start(previousRecord);
@@ -839,6 +843,7 @@ async function bootstrap(): Promise<void> {
     else if (picturesChanged) redrawTree();
     if (visualsDirty) {
       applyMuteStyle();
+      applyTheme(config.render.ui);
       buffView.restyle();
       hud.applyStyle();
       comboHud.applyStyle();
@@ -858,7 +863,6 @@ async function bootstrap(): Promise<void> {
     // Shake and the HUD run in real time (also during hitstop), clamped like the loop's frames.
     const frameSeconds = Math.min(frameMs / 1000, config.physics.loop.maxFrameTime);
     juice.updateFrame(frameSeconds);
-    energyBar.render(player.energy, dash.cooldown, frameSeconds);
 
     // Biome, parallax, particles and weather follow the drawn camera.
     const sample = sampleBiome(renderCamera.altitude);
@@ -895,37 +899,59 @@ async function bootstrap(): Promise<void> {
     airflow.update(simDt, run.has('airflowSight') && player.state === 'gliding');
     airflow.render(wind, renderPlayer.x, renderPlayer.y, simNow);
     const altitude = altitudeOf(player.feetY);
+    const pit = pitBelow();
+    const { warnGap } = config.render.endlessHud;
+    const endlessReading: EndlessReading = {
+      altitude,
+      bestAltitude: run.bestAltitude,
+      record: previousRecord?.altitude ?? null,
+      below: pit,
+      seeds: seedField.spots,
+      isCollected: (id) => seedField.isCollected(id),
+      assisted: run.assisted,
+    };
+    const tier = tierAt(altitude, config.survival.difficulty);
+    const readout = stream
+      ? endlessReadout(endlessReading, warnGap)
+      : { height: `海拔 ${Math.round(altitude)}    第 ${tier.index} 層 ${tier.name}`, ...belowReadout(altitude, pit, warnGap) };
+    const [altitudeText = '', goalText = ''] = readout.height.split('    ');
+    panel.render(
+      {
+        hp: survival.health,
+        stamina: player.stamina ?? { value: 1, max: 1, exhausted: false },
+        energy: player.energy,
+        dashCost: energy.dashCost,
+        seeds: seedField.collected,
+        seedTotal: stream ? null : seedField.spots.length,
+        time: run.time,
+        altitude: [altitudeText, goalText],
+        below: readout.below,
+        belowWarn: readout.warn,
+        buffs: survival.buffs.active,
+        leeches: survival.hazards.clinging,
+        resting: survival.resting,
+        carried: survival.stream !== null,
+        free: player.mods.drain <= 0,
+      },
+      frameSeconds,
+    );
     hud.render(
       {
         altitude,
         bestAltitude: run.bestAltitude,
         summit,
-        time: run.time,
         seeds: seedField.spots,
         isCollected: (id) => seedField.isCollected(id),
-        collected: seedField.collected,
         bandColors,
         endless: stream !== null,
+        below: panel.bottom + BAR_GAP,
       },
       app.screen.width,
       app.screen.height,
       frameSeconds,
     );
     endlessHud.view.visible = stream !== null;
-    if (stream) {
-      endlessHud.render(
-        {
-          altitude,
-          bestAltitude: run.bestAltitude,
-          record: previousRecord?.altitude ?? null,
-          below: pitBelow(),
-          seeds: seedField.spots,
-          isCollected: (id) => seedField.isCollected(id),
-          assisted: run.assisted,
-        },
-        app.screen.height,
-      );
-    }
+    if (stream) endlessHud.render(endlessReading, app.screen.height, panel.bottom + BAR_GAP);
     comboHud.render(
       {
         links: combo.links,
@@ -1013,6 +1039,7 @@ async function bootstrap(): Promise<void> {
   // On-screen mute toggle (also the M key), drawn from render.config muteButton.
   const muteButton = document.createElement('button');
   muteButton.type = 'button';
+  muteButton.className = 'cs-badge';
   function applyMuteStyle(): void {
     const mb = config.render.muteButton;
     Object.assign(muteButton.style, {
@@ -1024,7 +1051,7 @@ async function bootstrap(): Promise<void> {
   applyMuteStyle();
   const refreshMute = () => {
     muteButton.textContent = sound.muted ? '🔇' : '🔊';
-    muteButton.setAttribute('aria-label', sound.muted ? 'Unmute sound' : 'Mute sound');
+    muteButton.setAttribute('aria-label', '靜音 (M)'); // pressed or not says the rest
     muteButton.setAttribute('aria-pressed', String(sound.muted));
   };
   function toggleMute(): void {
@@ -1055,7 +1082,9 @@ async function bootstrap(): Promise<void> {
   });
   window.addEventListener('keydown', (e) => {
     const t = e.target as HTMLElement | null;
-    if (e.code === 'KeyM' && !e.repeat && !(t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'))) toggleMute();
+    if (e.repeat || (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA'))) return;
+    if (e.code === 'KeyM') toggleMute();
+    if (e.code === 'KeyH') panel.toggleHints();
   });
   refreshMute();
   document.body.appendChild(muteButton);
