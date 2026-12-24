@@ -54,8 +54,11 @@ export interface FramePlace {
 
 const NOBODY = -1;
 
-export function sliceSheet(sheet: Raster, layout: SheetLayout, places: Readonly<Record<string, FramePlace>>): Record<string, Raster[]> {
+/** Cuts the rows of `clips`, or all of them; the other rows need not fit anything. */
+export function sliceSheet(sheet: Raster, layout: SheetLayout, places: Readonly<Record<string, FramePlace>>, clips?: readonly string[]): Record<string, Raster[]> {
   const { columns, rows } = layout;
+  const unknown = clips?.find((clip) => !rows.some((row) => row.clip === clip));
+  if (unknown !== undefined) throw new Error(`The layout has no clip "${unknown}", only ${rows.map((row) => row.clip).join(', ')}.`);
   const cellW = sheet.width / columns;
   const cellH = sheet.height / rows.length;
   if (!Number.isInteger(cellW) || !Number.isInteger(cellH)) {
@@ -64,6 +67,7 @@ export function sliceSheet(sheet: Raster, layout: SheetLayout, places: Readonly<
   const owner = figures(sheet, layout, cellW, cellH);
   const frames: Record<string, Raster[]> = {};
   rows.forEach((row, r) => {
+    if (clips && !clips.includes(row.clip)) return;
     const place = places[row.clip];
     if (!place) throw new Error(`No frame size for clip "${row.clip}".`);
     const cells = Array.from({ length: columns }, (_, c): Cell => ({ sheet, owner, id: r * columns + c, x: c * cellW, y: r * cellH }));

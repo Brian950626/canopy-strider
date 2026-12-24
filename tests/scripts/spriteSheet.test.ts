@@ -117,6 +117,19 @@ describe('sliceSheet', () => {
     expect(() => sliceSheet(s, layout([row('glide')], { columns: 3 }), { glide: PLACE })).toThrow(/3/);
   });
 
+  it('cuts only the clips asked for, whatever the other rows hold', () => {
+    const s = sheet(2);
+    for (const x of [8, CELL + 8]) paint(s, x, 4, 4, 14, RED);
+    paint(s, 0, CELL + 1, CELL - 1, 18, BLUE); // too wide for its frame, and no second one
+    const rows = layout([row('run'), row('swing')]);
+    const places = { run: PLACE, swing: { ...PLACE, width: 12 } };
+    expect(() => sliceSheet(s, rows, places)).toThrow(/swing 1/);
+    const frames = sliceSheet(s, rows, places, ['run']);
+    expect(Object.keys(frames)).toEqual(['run']);
+    expect(frames.run!.map(painted)).toEqual([4 * 14, 4 * 14]);
+    expect(() => sliceSheet(s, rows, places, ['runn'])).toThrow(/"runn".*run, swing/);
+  });
+
   it('says which cell is empty', () => {
     const s = sheet();
     paint(s, 8, 4, 4, 14, RED);

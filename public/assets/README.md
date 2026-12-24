@@ -66,9 +66,9 @@
 
 再放入 `species/banyan/trunk-cloud-summit.webp`。兩種樹皮會在生態帶交界慢慢融合。
 
-### 樹洞怎麼畫（`species/wind-hollow/hollow`，待重畫）
+### 樹洞怎麼畫（`species/wind-hollow/hollow`）
 
-舊圖畫的是一整截樹樁，壓進樹洞框後像小樹樁貼在樹幹上，所以已移出，樹洞現在由程式畫。重畫時請照這個規格：
+第一版畫成一整截樹樁，壓進樹洞框後像小樹樁貼在樹幹上，所以換掉了。要再換圖時請照這個規格：
 
 - **直向 1:2**，建議 256×512。
 - **深色、往內凹的洞口約佔八成**：越往裡面越暗，看得出深度。
@@ -109,6 +109,9 @@
 
 ```
 npm run slice -- <精靈表.png> scripts/aoi.sheet.json
+npm run slice -- <精靈表.png> scripts/aoi.sheet.json run
 ```
+
+第二行只切 `run` 那一列，其他動作的圖完全不動；要切幾種就在後面寫幾個名字。
 
 會切出 16 張單格透明 PNG，直接放進 `public/assets/characters/aoi/`（同名的會被蓋掉）。它會去掉殘留的底色和雜點、讓超出格線的部分留在自己那格，並把每一列對齊，角色不會抖。換一張精靈表時，改 `scripts/aoi.sheet.json` 裡的位置就好。
