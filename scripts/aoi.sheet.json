@@ -1,0 +1,13 @@
+{
+  "columns": 4,
+  "minAlpha": 16,
+  "minArea": 64,
+  "maxShift": 14,
+  "shrink": 2,
+  "rows": [
+    { "clip": "idle", "origin": [342, 373], "steady": [280, 300, 120, 76] },
+    { "clip": "run", "origin": [340, 367], "steady": [320, 5, 120, 195] },
+    { "clip": "swing", "origin": [383, 90], "steady": [350, 80, 70, 80], "erase": [350, -10, 72, 94] },
+    { "clip": "glide", "origin": [370, 170], "steady": [320, 0, 130, 170] }
+  ]
+}
