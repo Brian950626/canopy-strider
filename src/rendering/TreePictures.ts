@@ -14,7 +14,7 @@ import type { ArchetypeId, AssetsConfig, SpeciesPart } from '../config';
 import { lerpColor } from '../core/Color';
 import { clamp } from '../core/MathUtils';
 import { mainBand, type BandShare } from '../world/BiomeManager';
-import type { AerialRoot, CanopyClump, Hollow, NeedleTier, TrunkSample } from '../world/TreeGenerator';
+import type { AerialRoot, Branch, CanopyClump, Hollow, NeedleTier, TrunkSample } from '../world/TreeGenerator';
 
 /** What a tree needs to use pictures. */
 export interface TreePictureSource {
@@ -34,6 +34,14 @@ export interface BarkSlice {
   start: number;
   end: number;
   bark: readonly BarkShare[];
+}
+
+/** A branch and the picture of its wood. `turned`: a trunk's bark, whose grain runs up and not along. */
+export interface BranchWood {
+  branch: Branch;
+  outline: { upper: number[]; lower: number[] };
+  texture: Texture;
+  turned: boolean;
 }
 
 /** Where a picture goes, in world px: its top left corner and its size. */
@@ -87,6 +95,9 @@ export class TreePictures {
   readonly roots = new Container<Sprite>({ label: 'root-pictures' });
   readonly trunk = new Container<Mesh<MeshGeometry>>({ label: 'trunk-pictures' });
   readonly hollows = new Container<Sprite>({ label: 'hollow-pictures' });
+  /** The wood of the limbs, behind the trunk, and of the crossbars in front of it. */
+  readonly branches = new Container<Mesh<MeshGeometry>>({ label: 'branch-pictures' });
+  readonly crossbars = new Container<Mesh<MeshGeometry>>({ label: 'crossbar-pictures' });
 
   constructor(private readonly from: TreePictureSource) {}
 
@@ -142,11 +153,7 @@ export class TreePictures {
       }
     }
     for (const { texture, weight, start, end } of runs) {
-      const { style } = texture.source;
-      if (style.addressMode !== 'repeat') {
-        style.addressMode = 'repeat';
-        style.update();
-      }
+      repeatTexture(texture);
       const aspect = texture.height / texture.width;
       const geometry = barkGeometry(trunk.slice(start, end + 1), barkTileHeight(this.look, species, 1), barkTileHeight(this.look, species, aspect));
       const mesh = this.trunk.addChild(new Mesh({ geometry, texture }));
@@ -155,17 +162,43 @@ export class TreePictures {
     }
   }
 
+  /** The wood of a branch at an altitude: the species' own picture, else its bark turned on its side, else null. */
+  branchAt(species: ArchetypeId, altitude: number): { texture: Texture; turned: boolean } | null {
+    const own = this.at(species, 'branch', altitude);
+    if (own) return { texture: own, turned: false };
+    const bark = this.at(species, 'trunk', altitude);
+    return bark && { texture: bark, turned: true };
+  }
+
+  /** Lay wood along branches, `inset` px under their top edge; one mesh for each picture. */
+  addWood(root: Container<Mesh<MeshGeometry>>, woods: readonly BranchWood[], inset: number): void {
+    const { branchTile, branchAlpha } = this.look;
+    for (const texture of new Set(woods.map((w) => w.texture))) {
+      repeatTexture(texture);
+      const mine = woods.filter((w) => w.texture === texture);
+      const mesh = root.addChild(new Mesh({ geometry: woodGeometry(mine, Math.max(branchTile, MIN_TILE), texture.height / texture.width, inset), texture }));
+      mesh.blendMode = 'multiply'; // like the bark: only darkens
+      mesh.alpha = clamp(branchAlpha, 0, 1);
+    }
+  }
+
   /** Remove every picture. The textures stay: other trees use them too. */
   clear(): void {
     for (const root of [this.canopy, this.roots, this.hollows]) {
       for (const sprite of root.removeChildren()) sprite.destroy();
     }
-    for (const mesh of this.trunk.removeChildren()) {
+    for (const mesh of [this.trunk, this.branches, this.crossbars].flatMap((root) => root.removeChildren())) {
       const { geometry } = mesh;
       mesh.destroy();
       geometry.destroy(true); // Pixi leaves a mesh's geometry to its maker
     }
   }
+}
+
+function repeatTexture({ source: { style } }: Texture): void {
+  if (style.addressMode === 'repeat') return;
+  style.addressMode = 'repeat';
+  style.update();
 }
 
 function add(root: Container<Sprite>, texture: Texture, box: Box, color: number, tint: number, alpha: number): void {
@@ -195,4 +228,34 @@ function barkGeometry(trunk: readonly TrunkSample[], tileW: number, tileH: numbe
     indices.set([v - 2, v - 1, v, v - 1, v + 1, v], (k - 1) * 6);
   });
   return new MeshGeometry({ positions, uvs, indices });
+}
+
+/**
+ * Strips along the branches, two vertices per point. The picture repeats every `tile` px along
+ * a branch and keeps its shape across it; each branch starts somewhere else in it.
+ */
+function woodGeometry(woods: readonly BranchWood[], tile: number, aspect: number, inset: number): MeshGeometry {
+  const points = woods.reduce((n, w) => n + w.branch.points.length, 0);
+  const positions = new Float32Array(points * 4);
+  const uvs = new Float32Array(points * 4);
+  const indices: number[] = [];
+  let v = 0;
+  for (const { branch, outline: { upper, lower }, turned } of woods) {
+    let run = branch.id * 0.37;
+    branch.points.forEach((p, i) => {
+      const width = Math.max(branch.widths[i]!, 1);
+      const down = Math.min(inset / width, 1);
+      const [ux, uy] = [upper[i * 2]!, upper[i * 2 + 1]!];
+      const [lx, ly] = [lower[i * 2]!, lower[i * 2 + 1]!];
+      if (i > 0) run += Math.hypot(p.x - branch.points[i - 1]!.x, p.y - branch.points[i - 1]!.y) / tile;
+      positions.set([ux + (lx - ux) * down, uy + (ly - uy) * down, lx, ly], v * 2);
+      // Turned: along the branch is up the picture. Its own height over width keeps the bark's shape.
+      const across = width / (turned ? tile * aspect : tile * Math.max(aspect, 1e-3));
+      const [a, b] = [across * down, across];
+      uvs.set(turned ? [a, run / Math.max(aspect, 1e-3), b, run / Math.max(aspect, 1e-3)] : [run, a, run, b], v * 2);
+      if (i > 0) indices.push(v - 2, v - 1, v, v - 1, v + 1, v);
+      v += 2;
+    });
+  }
+  return new MeshGeometry({ positions, uvs, indices: new Uint32Array(indices) });
 }

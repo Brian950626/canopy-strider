@@ -476,6 +476,8 @@ const PICTURE_RANGES = {
   },
   tree: {
     trunkAlpha: ALPHA,
+    branchTile: [32, 1024, 1],
+    branchAlpha: ALPHA,
     canopyScale: [0.2, 3, 0.01],
     canopyTint: ALPHA,
     tierScale: [0.2, 3, 0.01],
@@ -547,7 +549,7 @@ const WEATHER_RANGES: Record<string, Record<string, Range>> = {
 
 /** Bounded sliders for render.config.json; counts are capped so a typo cannot freeze the tab. */
 const RENDER_RANGES: Record<string, Record<string, Range>> = {
-  display: { resolutionCap: [0.5, 4, 0.25] },
+  display: { resolutionCap: [0.5, 4, 0.25], backdropResolution: [0.25, 1, 0.05] },
   trunk: {
     lightAt: BAND, // where the light falls: -1 the left edge, 1 the right
     shadeAlpha: ALPHA,
@@ -640,6 +642,13 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     needleAlpha: ALPHA,
     needleBiomeMix: ALPHA,
     needleShade: ALPHA,
+    tierSoftness: ALPHA,
+    tierLight: ALPHA,
+    leafAlpha: ALPHA,
+    leafDark: ALPHA,
+    leafLight: ALPHA,
+    leafSpread: [0.5, 2, 0.05],
+    leafSoftness: ALPHA,
     twigWidth: [0, 20, 0.5],
     hollowAlpha: ALPHA,
     hollowGlowAlpha: ALPHA,

@@ -1,8 +1,8 @@
 /**
  * Draws the WeatherSystem's state, all procedural:
  * - screen space: mist/fog veil (biome fog + mountain mist), slanted rain, lightning flash;
- * - world space: grass tufts on branch tops leaning with the gust warning, a wet sheen down
- *   the trunk in the storm, crackling static sparks where lightning is about to strike, and
+ * - world space: grass tufts on branch tops leaning with the gust warning, glints of water
+ *   running down the trunk in the storm, crackling static sparks where lightning is about to strike, and
  *   the bolt itself.
  * Redrawn every frame, only for what is on screen.
  */
@@ -121,19 +121,21 @@ export class WeatherRenderer {
       }
     }
 
-    // Wet sheen: a glossy strip down the lit side of the trunk in the storm.
+    // Wet sheen: short glints of water running down the lit side of the trunk, never one white line.
     const sh = this.sheen.clear();
-    if (weather.storm > 0.01) {
-      let started = false;
-      for (const p of tree.trunk) {
-        if (p.y < view.top - 50 || p.y > view.bottom + 50) continue;
-        // sheenInset: 0 on the lit (left) edge, 1 at the trunk's centre line.
-        const x = p.x - p.halfWidth * (1 - s.sheenInset) + Math.sin(time * 2 + p.altitude * 0.01) * 2;
-        if (!started) sh.moveTo(x, p.y);
-        else sh.lineTo(x, p.y);
-        started = true;
+    if (weather.storm > 0.01 && s.sheenStroke > 0) {
+      const paths = Math.max(0, Math.round(s.sheenPaths));
+      for (let i = 1; i < tree.trunk.length; i++) {
+        const [p, q] = [tree.trunk[i - 1]!, tree.trunk[i]!];
+        if (Math.max(p.y, q.y) < view.top || Math.min(p.y, q.y) > view.bottom) continue;
+        for (let k = 0; k < paths; k++) {
+          const shine = Math.sin(p.altitude * 0.021 * (1 + k * 0.3) + time * s.sheenSpeed + k * 2.1) * Math.sin(p.altitude * 0.0083 + k * 4.7);
+          if (shine < 0.15) continue;
+          // sheenInset: 0 on the lit (left) edge, 1 at the trunk's centre line; the paths spread out from it.
+          const u = -1 + s.sheenInset + k * s.sheenSpread;
+          sh.moveTo(p.x + u * p.halfWidth, p.y).lineTo(q.x + u * q.halfWidth, q.y).stroke({ width: s.sheenStroke * (0.5 + 0.5 * shine), color: colors.sheen, alpha: w.storm.sheenAlpha * weather.storm * shine, cap: 'round' });
+        }
       }
-      if (started && s.sheenStroke > 0) sh.stroke({ width: s.sheenStroke, color: colors.sheen, alpha: w.storm.sheenAlpha * weather.storm });
     }
 
     // Grass on branch tops, leaning toward the coming gust.

@@ -26,6 +26,7 @@
     "banyan": {
       "far": "species/banyan/far",
       "trunk": "species/banyan/trunk",
+      "branch": "species/banyan/branch",
       "canopy": "species/banyan/canopy",
       "aerialRoot": "species/banyan/aerial-root",
       "hollow": null,
@@ -34,6 +35,7 @@
     "spiralFir": {
       "far": "species/spiral-fir/far",
       "trunk": "species/spiral-fir/trunk",
+      "branch": "species/spiral-fir/branch",
       "canopy": "species/spiral-fir/canopy",
       "aerialRoot": null,
       "hollow": null,
@@ -42,6 +44,7 @@
     "windHollow": {
       "far": "species/wind-hollow/far",
       "trunk": "species/wind-hollow/trunk",
+      "branch": "species/wind-hollow/branch",
       "canopy": null,
       "aerialRoot": null,
       "hollow": "species/wind-hollow/hollow",
@@ -159,6 +162,12 @@
       "maxSway": 0.09
     }
   },
+  "budget": {
+    "totalKB": 4000,
+    "biomeKB": 400,
+    "speciesKB": 260,
+    "characterKB": 64
+  },
   "specs": {
     "biomes": {
       "far": {
@@ -197,6 +206,13 @@
         "seamless": "xy",
         "transparent": false,
         "note": "樹皮，淺灰階，平均亮度 70% 以上；顏色和明暗由遊戲疊上"
+      },
+      "branch": {
+        "width": 1024,
+        "height": 256,
+        "seamless": "x",
+        "transparent": false,
+        "note": "樹枝木紋，橫向，淺灰階，平均亮度 70% 以上；沿著樹枝分段貼，左右接得上。缺圖時改用同樹種的樹皮，再沒有就用程式畫"
       },
       "canopy": {
         "width": 512,
@@ -283,6 +299,8 @@
       "windHollow": 420
     },
     "trunkAlpha": 1,
+    "branchTile": 210,
+    "branchAlpha": 0.9,
     "canopyScale": 1.2,
     "canopyTint": 1,
     "tierScale": 1.1,

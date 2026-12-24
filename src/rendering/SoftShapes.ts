@@ -40,6 +40,14 @@ export function softShapes(softness: number): SoftShapes {
   return made;
 }
 
+let ramp: Texture | null = null;
+
+/** Clear at its top, solid at its bottom, for things that thicken downward. White; shared: do not destroy. */
+export function softRamp(): Texture {
+  ramp ??= texture(SIZE, (_, y) => smooth(y / (SIZE - 1)));
+  return ramp;
+}
+
 /** Add a soft ellipse to the path; fill it with `softFill`. */
 export function softEllipse(g: Graphics | GraphicsContext, { grow }: SoftShapes, x: number, y: number, rx: number, ry: number): void {
   g.rect(x - rx * grow, y - ry * grow, rx * grow * 2, ry * grow * 2);

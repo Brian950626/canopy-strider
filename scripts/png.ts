@@ -8,6 +8,7 @@ import type { Raster } from './spriteSheet.ts';
 
 const SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
 const RGBA = 6;
+const INDEXED = 3;
 const BPP = 4;
 const FILTERS = 5;
 
@@ -67,11 +68,39 @@ export function encodePng({ width, height, data }: Raster): Uint8Array {
       raw.set(line, y * (stride + 1) + 1);
     }
   }
+  return pack(width, height, RGBA, [chunk('IDAT', deflateSync(raw, { level: 9 }))]);
+}
+
+/** A PNG with a palette, a quarter of the data to pack; null: the picture has more than 256 colours. decodePng does not read these. */
+export function encodeIndexedPng({ width, height, data }: Raster): Uint8Array | null {
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const seen = new Set<number>();
+  for (let at = 0; at < data.length; at += BPP) {
+    seen.add(view.getUint32(at));
+    if (seen.size > 256) return null;
+  }
+  // See-through colours first: the list of opacities may end after the last of them.
+  const colors = [...seen].sort((a, b) => (a & 0xff) - (b & 0xff) || a - b);
+  const at = new Map(colors.map((color, i) => [color, i]));
+  const raw = new Uint8Array((width + 1) * height); // filter 0 on every line: neighbouring numbers mean nothing here
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) raw[y * (width + 1) + 1 + x] = at.get(view.getUint32((y * width + x) * BPP))!;
+  }
+  const palette = Uint8Array.from(colors.flatMap((c) => [c >>> 24, (c >>> 16) & 0xff, (c >>> 8) & 0xff]));
+  const clear = Uint8Array.from(colors.map((c) => c & 0xff).filter((a) => a < 255));
+  return pack(width, height, INDEXED, [
+    chunk('PLTE', palette),
+    ...(clear.length > 0 ? [chunk('tRNS', clear)] : []),
+    chunk('IDAT', deflateSync(raw, { level: 9 })),
+  ]);
+}
+
+function pack(width: number, height: number, color: number, body: Uint8Array[]): Uint8Array {
   const header = new Uint8Array(13);
   new DataView(header.buffer).setUint32(0, width);
   new DataView(header.buffer).setUint32(4, height);
-  header.set([8, RGBA, 0, 0, 0], 8);
-  const parts = [new Uint8Array(SIGNATURE), chunk('IHDR', header), chunk('IDAT', deflateSync(raw, { level: 9 })), chunk('IEND', new Uint8Array(0))];
+  header.set([8, color, 0, 0, 0], 8);
+  const parts = [new Uint8Array(SIGNATURE), chunk('IHDR', header), ...body, chunk('IEND', new Uint8Array(0))];
   const file = new Uint8Array(parts.reduce((n, part) => n + part.length, 0));
   let end = 0;
   for (const part of parts) {

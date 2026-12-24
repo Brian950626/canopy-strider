@@ -26,6 +26,7 @@ import { AmbientParticles } from './rendering/AmbientParticles';
 import { Camera } from './rendering/Camera';
 import { CollectibleRenderer } from './rendering/CollectibleRenderer';
 import { EnergyBar } from './rendering/EnergyBar';
+import { BackdropPass } from './rendering/BackdropPass';
 import { JuicyEffects } from './rendering/JuicyEffects';
 import { ParallaxBackground } from './rendering/ParallaxBackground';
 import { HUD_BANDS, ProgressHud, formatTime, hudBandAltitude } from './rendering/ProgressHud';
@@ -35,6 +36,7 @@ import { PlayerRenderer } from './rendering/PlayerRenderer';
 import { TreeStack } from './rendering/TreeStack';
 import { CloudSeaRenderer } from './rendering/CloudSeaRenderer';
 import { EndlessHud } from './rendering/EndlessHud';
+import { HazeRenderer } from './rendering/HazeRenderer';
 import { WindRenderer } from './rendering/WindRenderer';
 import { BiomeManager } from './world/BiomeManager';
 import { RunProgress } from './world/RunProgress';
@@ -115,14 +117,17 @@ async function bootstrap(): Promise<void> {
   const weatherAltitude = (altitude: number) => (mode === 'endless' ? classicAltitude(altitude, config.world.endless) : altitude);
   const parallax = new ParallaxBackground(config.render, config.world.seed, assets);
   const weatherView = new WeatherRenderer(config.render.weatherView, config.weather);
-  app.stage.addChildAt(parallax.view, 0);
+  // Thin mist over the whole background, under the tree.
+  const haze = new HazeRenderer(config.render.haze);
+  const backdrop = new BackdropPass(config.render.display, parallax.view, haze.view);
+  app.stage.addChildAt(backdrop.view, 0);
   app.stage.addChild(weatherView.screenView);
   // The gaps' rising wisps sit over the tree (a column may rise up the trunk face) and under the player.
   const updraftView = new UpdraftRenderer(config.render.updraftView);
   // The mist tide behind the clouds: it shows as soon as it rises over them, without a jump.
   const cloudSea = new CloudSeaRenderer(config.render.cloudSea);
   const mistTide = new CloudSeaRenderer(config.render.mistTide);
-  world.addChild(treeStack.view, updraftView.view, weatherView.worldView, windRenderer.view, parallax.particleView, mistTide.view, cloudSea.view, playerRenderer.view);
+  world.addChild(parallax.cloudView, treeStack.view, updraftView.view, weatherView.worldView, windRenderer.view, parallax.particleView, mistTide.view, cloudSea.view, playerRenderer.view);
 
   const newStream = () => new EndlessStream(config.world, config.abilities.seeds, config.world.specialAnchors, config.weather.storm);
   let stream: EndlessStream | null = mode === 'endless' ? newStream() : null;
@@ -751,16 +756,17 @@ async function bootstrap(): Promise<void> {
     lastSimTime = simNow;
     const species = stream ? speciesAt(renderCamera.altitude, config.world) : [{ id: tree.archetype, weight: 1 }];
     parallax.render(app.screen.width, app.screen.height, renderCamera.x, renderCamera.altitude, sample, simNow, species);
+    haze.render(app.screen.width, app.screen.height, renderCamera.x, renderCamera.altitude, sample, simNow, weather.mist);
     particles.update(simDt, viewRect, sample.atmosphere, weather.gustTilt(wind, renderCamera.x, centreY, player.time));
     parallax.renderParticles(particles, sample);
     weatherView.render(weather, sample, tree, wind, viewRect, app.screen.width, app.screen.height, player.time, boltTarget);
     // Fog, rain and drifting particles would only hide the wireframe's lines.
-    weatherView.screenView.visible = parallax.particleView.visible = assets.mode !== 'wireframe';
+    weatherView.screenView.visible = haze.view.visible = parallax.cloudView.visible = parallax.particleView.visible = assets.mode !== 'wireframe';
     updraftView.render(tree.terrain.updrafts, tree.groundY, viewRect, simNow);
     collectibles.step(simDt);
     collectibles.render(seedField.spots, (id) => seedField.isCollected(id), summitPoint, simNow);
     specialView.render(specials.spots, config.world.specialAnchors, viewRect, zoom, simNow, simDt);
-    cloudSea.render(stream && !stream.hasSwamp ? tree.groundY - stream.floor : null, viewRect, simNow);
+    cloudSea.render(stream && !stream.hasSwamp ? tree.groundY - stream.floor : null, viewRect, simNow, stream ? paletteAt(stream.floor) : null);
     mistTide.render(tide.active ? tree.groundY - tide.altitude : null, viewRect, simNow);
     airflow.update(simDt, run.has('airflowSight') && player.state === 'gliding');
     airflow.render(wind, renderPlayer.x, renderPlayer.y, simNow);
@@ -837,6 +843,7 @@ async function bootstrap(): Promise<void> {
     stats.windY = w.y;
     stats.energy = player.energy.value;
     stats.dashCooldown = player.energy.cooldown;
+    backdrop.render(app.renderer); // everything behind the tree is up to date now
     assets.releaseRetired(); // last: nothing on the stage shows the replaced pictures any more
   });
 

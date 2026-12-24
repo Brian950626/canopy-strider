@@ -2,8 +2,9 @@
  * Draws a TreeData with PixiJS v8 Graphics: everything procedural, except the parts there is a
  * picture for (TreePictures).
  *
- * Back to front: canopy (banyan clumps, fir needle tiers), branches, twigs (out to anchors
- * past the tips), aerial roots, trunk, hollows (glow and airflow streaks), swamp, anchors.
+ * Back to front: canopy (banyan clumps with a rim of leaves, fir needle tiers), branches with
+ * their grain and moss, twigs (out to anchors past the tips), aerial roots, trunk, the collars
+ * where limbs leave it, hollows (glow and airflow streaks), crossbars, swamp, anchors.
  * The canopy sits behind the branches so it never hides a surface to stand on; while pictures
  * are in use those surfaces also get a dark outline and a light top edge, to stand out from
  * whatever the pictures show. The ground has the same top edge, tinted with moss. A tree with `decor.barkTint` has its bark and branch colours mixed
@@ -20,10 +21,28 @@ import { darkenTo, lerpColor, parseHex } from '../core/Color';
 import { clamp, TAU } from '../core/MathUtils';
 import { SeededRandom } from '../core/SeededRandom';
 import type { BiomePaletteKey } from '../world/BiomeManager';
-import type { Branch, TreeData, TrunkSample } from '../world/TreeGenerator';
+import { trunkAt, type NeedleTier, type TreeData, type TrunkSample } from '../world/TreeGenerator';
+import {
+  bracket,
+  branchOutline,
+  drawBarShadow,
+  drawBaseShade,
+  drawBaseShadow,
+  drawFolds,
+  drawGrain,
+  drawLight,
+  drawMoss,
+  drawTongue,
+  drawTrunkGrain,
+  leavesTrunkAt,
+  reversePairs,
+} from './BranchDetail';
+import { conifer, CONIFER_BOX, CONIFER_WIDTHS, shapeFor } from './Conifer';
+import { foliage, FOLIAGE_KINDS } from './Foliage';
+import { woodGrain } from './NoiseTextures';
 import { cylinderShading, mergeBands, smooth, type ShadeBand } from './Shading';
 import { softEllipse, softFill, softShapes } from './SoftShapes';
-import { TreePictures, type BarkSlice, type TreePictureSource } from './TreePictures';
+import { TreePictures, type BarkSlice, type BranchWood, type TreePictureSource } from './TreePictures';
 import { drawWireframe } from './TreeWireframe';
 
 /** Palette as 0xRRGGBB numbers (BiomeManager.sample(altitude).palette). */
@@ -40,6 +59,12 @@ const RIPPLE_SEED_SALT = 0x5eed;
 const SILT_SEED_SALT = 0x5117;
 /** Decorrelates canopy puff placement from the tree's own random stream. */
 const CANOPY_SEED_SALT = 0xc0f1;
+/** Decorrelates the leaves round the clumps, so that they never move the clumps. */
+const LEAF_SEED_SALT = 0x1eaf;
+/** Turns a texture round from left to right. */
+const MIRROR = new Matrix(-1, 0, 0, 1, 1, 0);
+/** Pieces along an aerial root. */
+const ROOT_STEPS = 10;
 /** Safety cap on puffs per canopy clump and streaks per hollow. */
 const MAX_PUFFS = 24;
 /** Points along each wavy airflow streak. */
@@ -91,19 +116,36 @@ export function treadColor(palette: TreePalette, light: number): number {
   return lerpColor(palette.trunkHighlight, WHITE, light);
 }
 
+/** Make the crown textures of every species now, so that a new tree in the middle of a climb does not drop frames. */
+export function prepareCrowns({ treeDecor: s }: RenderConfig): void {
+  for (const shape of CONIFER_WIDTHS.keys()) conifer(shape, s.tierSoftness, s.needleShade);
+  for (let kind = 0; kind < FOLIAGE_KINDS; kind++) foliage(kind, s.leafSoftness);
+}
+
 export class TreeRenderer {
   readonly view = new Container({ label: 'tree' });
 
   private readonly canopyLayer = new Graphics({ label: 'canopy' });
+  private readonly leafLayer = new Graphics({ label: 'canopy-leaves' });
   private readonly branchLayer = new Graphics({ label: 'branches' });
+  /** On the branches: wood grain (it only darkens), then moss and the lit rim. */
+  private readonly branchGrain = new Graphics({ label: 'branch-grain' });
+  private readonly branchTop = new Graphics({ label: 'branch-top' });
   private readonly twigLayer = new Graphics({ label: 'twigs' });
   private readonly rootLayer = new Graphics({ label: 'aerial-roots' });
   /** The trunk's colour and its light, then its shade: the bark picture goes between them, and all of its grain shows. */
   private readonly trunkLayer = new Graphics({ label: 'trunk' });
   private readonly trunkShadeLayer = new Graphics({ label: 'trunk-shade' });
+  /** Fibres up the trunk, where no picture of bark covers it. */
+  private readonly trunkGrain = new Graphics({ label: 'trunk-grain' });
+  /** Where limbs leave the trunk: the shadow under them, then their wood and folds of bark. */
+  private readonly collarShade = new Graphics({ label: 'collar-shade' });
+  private readonly collarLayer = new Graphics({ label: 'collars' });
   private readonly hollowLayer = new Graphics({ label: 'hollows' });
   /** Crossbars pass in front of the trunk: the player walks across them over it. */
   private readonly crossbarLayer = new Graphics({ label: 'crossbars' });
+  private readonly crossbarGrain = new Graphics({ label: 'crossbar-grain' });
+  private readonly crossbarTop = new Graphics({ label: 'crossbar-top' });
   private readonly groundLayer = new Graphics({ label: 'ground' });
   private readonly wireLayer = new Graphics({ label: 'wireframe' });
   private readonly anchorLayer = new Graphics({ label: 'anchors' });
@@ -119,21 +161,31 @@ export class TreeRenderer {
   ) {
     const p = pictures && new TreePictures(pictures);
     this.pictures = p;
-    this.trunkShadeLayer.blendMode = 'multiply';
+    for (const layer of [this.trunkShadeLayer, this.trunkGrain, this.branchGrain, this.crossbarGrain, this.collarShade]) layer.blendMode = 'multiply';
     // Branches sit behind the trunk so their embedded roots are hidden;
     // the swamp sits in front of the trunk base.
     this.view.addChild(
       this.canopyLayer,
+      this.leafLayer,
       ...(p ? [p.canopy, p.roots] : []),
       this.branchLayer,
+      ...(p ? [p.branches] : []),
+      this.branchGrain,
+      this.branchTop,
       this.twigLayer,
       this.rootLayer,
       this.trunkLayer,
       ...(p ? [p.trunk] : []),
       this.trunkShadeLayer,
+      this.trunkGrain,
+      this.collarShade,
+      this.collarLayer,
       ...(p ? [p.hollows] : []),
       this.hollowLayer,
       this.crossbarLayer,
+      ...(p ? [p.crossbars] : []),
+      this.crossbarGrain,
+      this.crossbarTop,
       this.groundLayer,
       this.wireLayer,
       this.anchorLayer,
@@ -175,7 +227,7 @@ export class TreeRenderer {
       const tint = parseHex(this.style.treeDecor.barkTintColor);
       const bark: PaletteAt = (altitude) => tintPalette(paletteAt(altitude), tint, tree.decor.barkTint);
       this.drawCanopy(tree, paletteAt);
-      this.drawBranches(tree.branches, bark);
+      this.drawBranches(tree, bark);
       this.drawTwigs(tree, bark);
       this.drawRoots(tree, bark);
       this.drawTrunk(tree, bark);
@@ -192,6 +244,7 @@ export class TreeRenderer {
     const g = this.canopyLayer;
     const rng = new SeededRandom(tree.seed ^ CANOPY_SEED_SALT);
     const puffs = clamp(Math.round(s.canopyPuffs), 0, MAX_PUFFS);
+    const leafRng = new SeededRandom(tree.seed ^ LEAF_SEED_SALT);
     const soft = softShapes(s.canopySoftness); // leaves far behind the branches have no sharp edge
     for (const layer of [0, 1] as const) {
       const base = parseHex(layer === 0 ? s.canopyBackColor : s.canopyFrontColor);
@@ -214,9 +267,16 @@ export class TreeRenderer {
         }
         for (const { x, y, rx, ry } of shapes) softEllipse(g, soft, x, y, rx, ry);
         g.fill(softFill(soft.disc, color, alpha));
+        // Leaves over the soft body, a dark clump and a light one a little higher, so it reads as foliage.
+        if (!(s.leafAlpha > 0)) continue;
+        for (const [tone, up] of [[lerpColor(color, BLACK, s.leafDark), 0], [lerpColor(color, WHITE, s.leafLight), 0.18]] as const) {
+          const size = c.radius * s.leafSpread;
+          this.leafLayer.rect(c.x - size, c.y - size * (0.72 + up), size * 2, size * 1.44)
+            .fill(softFill(foliage(Math.floor(leafRng.range(0, FOLIAGE_KINDS)), s.leafSoftness), tone, clamp(alpha * s.leafAlpha, 0, 1)));
+        }
       }
     }
-    for (const t of tree.decor.tiers) {
+    for (const [i, t] of tree.decor.tiers.entries()) {
       const altitude = tree.groundY - t.y;
       const color = lerpColor(parseHex(s.needleColor), paletteAt(altitude).farSilhouette, s.needleBiomeMix);
       const picture = this.pictures?.at(tree.archetype, 'canopy', altitude);
@@ -224,10 +284,19 @@ export class TreeRenderer {
         this.pictures!.addTier(picture, t, color, s.needleAlpha);
         continue;
       }
-      g.poly([t.x - t.halfWidth, t.y, t.x + t.halfWidth, t.y, t.x, t.y - t.height]).fill({ color, alpha: s.needleAlpha });
-      // The shaded right half gives the tier a 2.5D cone.
-      g.poly([t.x, t.y, t.x + t.halfWidth, t.y, t.x, t.y - t.height]).fill({ color: lerpColor(color, 0, s.needleShade), alpha: s.needleAlpha });
+      this.drawTier(t, color, i % 2 === 1);
     }
+  }
+
+  /** One needle tier: a single rectangle, whose texture holds the boughs. Every other one is mirrored, so that neighbours do not look alike. */
+  private drawTier(t: NeedleTier, color: number, mirrored: boolean): void {
+    const s = this.style.treeDecor;
+    const { peak, base, reach } = CONIFER_BOX;
+    const [width, height] = [(t.halfWidth * 2) / reach, t.height / (base - peak)];
+    const needles = conifer(shapeFor(width / height), s.tierSoftness, s.needleShade);
+    this.canopyLayer
+      .rect(t.x - width / 2, t.y - base * height, width, height)
+      .fill({ ...softFill(needles, lerpColor(color, WHITE, s.tierLight), s.needleAlpha), matrix: mirrored ? MIRROR : Matrix.IDENTITY });
   }
 
   /** Thin twigs from a branch tip out to a tip anchor placed past it (spiral fir). */
@@ -257,10 +326,17 @@ export class TreeRenderer {
         this.pictures!.addRoot(picture, r, color, s.rootAlpha);
         continue;
       }
+      // Tapering to a point, with a slow wave in it: a cord of even width looks like a pipe.
       const curl = r.length * s.rootCurl * (r.branchId % 2 === 0 ? 1 : -1);
-      g.moveTo(r.x, r.y)
-        .quadraticCurveTo(r.x + curl, r.y + r.length * 0.5, r.x, r.y + r.length)
-        .stroke({ width: s.rootWidth, color, alpha: s.rootAlpha, cap: 'round' });
+      const [left, right]: [number[], number[]] = [[], []];
+      for (let k = 0; k <= ROOT_STEPS; k++) {
+        const t = k / ROOT_STEPS;
+        const x = r.x + curl * 2 * t * (1 - t) + Math.sin(t * 7 + r.x) * s.rootWidth * 0.5 * t;
+        const half = (s.rootWidth / 2) * (1 - t) ** 0.7 + 0.4;
+        left.push(x - half, r.y + r.length * t);
+        right.push(x + half, r.y + r.length * t);
+      }
+      g.poly([...left, ...reversePairs(right)]).fill({ color, alpha: s.rootAlpha });
     }
   }
 
@@ -322,6 +398,7 @@ export class TreeRenderer {
       const covered = bark.reduce((sum, b) => sum + b.weight, 0);
       const palette = paletteAt(altitude);
       this.drawBarkLines(trunk.slice(start, end + 1), palette, 1 - covered);
+      if (covered < 1 - HIDDEN) drawTrunkGrain(this.trunkGrain, trunk.slice(start, end + 1), woodGrain(), s.grainScale, s.grainAlpha * (1 - covered));
       slices.push({ start, end, bark });
       const below = runs[runs.length - 1];
       if (below && TRUNK_KEYS.every((key) => below.palette[key] === palette[key])) below.end = end;
@@ -361,34 +438,74 @@ export class TreeRenderer {
     if (streaks > 0) g.stroke({ width: s.barkWidth, color: darkenTo(palette.trunk, palette.bark), alpha: s.barkAlpha * drawnBark });
   }
 
-  private drawBranches(branches: Branch[], paletteAt: PaletteAt): void {
+  private drawBranches(tree: TreeData, paletteAt: PaletteAt): void {
+    const s = this.style.branch;
     const edges = this.pictures?.source.active ? this.pictures.source.config.foreground : null;
+    const trunk = (y: number) => trunkAt(tree, tree.groundY - y);
+    const moss = [parseHex(s.mossColor), parseHex(s.mossLight)] as const;
+    // Grain, moss and the pictures of wood start under the light line that shows where to stand.
+    const inset = edges ? edges.edgeWidth / 2 + 0.5 : s.rimWidth / 2;
+    const woods: Record<'limbs' | 'bars', BranchWood[]> = { limbs: [], bars: [] };
 
-    for (const b of branches) {
-      const g = b.kind === 'crossbar' ? this.crossbarLayer : this.branchLayer;
+    for (const b of tree.branches) {
+      const bar = b.kind === 'crossbar';
+      const g = bar ? this.crossbarLayer : this.branchLayer;
       const palette = paletteAt(b.altitude);
-      const { upper, lower } = branchOutline(b);
+      const wood = lerpColor(palette.branch, palette.trunk, s.trunkMix); // the trunk's warmth
+      const shade = lerpColor(palette.branchShade, palette.trunkShade, s.trunkMix);
+      const outline = branchOutline(b);
+      const { upper, lower } = outline;
       const body = [...upper, ...reversePairs(lower)];
       // The round tip; a crossbar's left end is an end too (a limb's base is hidden in the trunk).
       const last = b.points.length - 1;
-      const ends = (b.kind === 'crossbar' ? [last, 0] : [last]).filter((i) => b.widths[i]);
+      const ends = (bar ? [last, 0] : [last]).filter((i) => b.widths[i]);
+      const from = bar ? null : leavesTrunkAt(b, trunk);
+      const under = from === null ? null : bracket(b, from, s);
       if (edges) {
         // Drawn first and twice as wide: the branch covers the inner half.
         g.poly(body);
         for (const i of ends) g.circle(b.points[i]!.x, b.points[i]!.y, b.widths[i]! / 2);
-        g.stroke({ width: edges.outlineWidth * 2, color: lerpColor(palette.branch, BLACK, edges.outlineDark), alpha: edges.outlineAlpha });
+        const line = { width: edges.outlineWidth * 2, color: lerpColor(palette.branch, BLACK, edges.outlineDark), alpha: edges.outlineAlpha };
+        g.stroke(line);
+        if (under) g.poly(under.edge, false).stroke(line);
       }
-      g.poly(body).fill(palette.branch);
+      if (under) g.poly(under.shape).fill(lerpColor(wood, shade, s.shadeAlpha));
+      g.poly(body).fill(wood);
       // Round, like the trunk: darker from the top edge to the underside.
       const across = (t: number) => upper.map((v, i) => v + (lower[i]! - v) * t);
       for (let i = 0; i < BRANCH_BANDS; i++) {
-        const alpha = this.style.branch.shadeAlpha * smooth((i + 0.5) / BRANCH_BANDS);
-        g.poly([...across(i / BRANCH_BANDS), ...reversePairs(across((i + 1) / BRANCH_BANDS))]).fill({ color: palette.branchShade, alpha });
+        const alpha = s.shadeAlpha * smooth((i + 0.5) / BRANCH_BANDS);
+        g.poly([...across(i / BRANCH_BANDS), ...reversePairs(across((i + 1) / BRANCH_BANDS))]).fill({ color: shade, alpha });
       }
-      for (const i of ends) g.circle(b.points[i]!.x, b.points[i]!.y, b.widths[i]! / 2).fill(palette.branch);
+      drawLight(g, outline, s, palette.trunkHighlight);
+      for (const i of ends) g.circle(b.points[i]!.x, b.points[i]!.y, b.widths[i]! / 2).fill(wood);
       if (edges) {
         g.poly(upper, false).stroke({ width: edges.edgeWidth, color: treadColor(palette, edges.edgeLight), alpha: edges.edgeAlpha, cap: 'round' });
       }
+
+      const grain = bar ? this.crossbarGrain : this.branchGrain;
+      const picture = this.pictures?.branchAt(tree.archetype, b.altitude);
+      if (picture) woods[bar ? 'bars' : 'limbs'].push({ branch: b, outline, ...picture });
+      else drawGrain(grain, b, outline, woodGrain(), s);
+      const dark = lerpColor(palette.trunkShade, BLACK, 0.35);
+      if (bar) drawBarShadow(this.collarShade, b, trunk, s, palette.trunkShade);
+      if (from !== null) {
+        drawBaseShade(grain, b, from, s, palette.trunkShade);
+        drawBaseShadow(this.collarShade, b, from, trunk, s, palette.trunkShade);
+        const tone = lerpColor(wood, palette.trunkShade, clamp(s.collarShade * (b.side > 0 ? 1 : s.collarLitSide), 0, 1));
+        drawTongue(this.collarLayer, b, from, trunk, s, tone, shade);
+        drawFolds(this.collarLayer, b, from, trunk, s, dark, palette.trunkHighlight);
+      }
+      const top = bar ? this.crossbarTop : this.branchTop;
+      const [mossy, lit] = moss.map((c) => lerpColor(c, wood, s.mossBiomeMix)) as [number, number];
+      drawMoss(top, b, tree.seed, s, { moss: mossy, light: lit }, inset, from ?? 0);
+      if (!edges && s.rimWidth > 0) {
+        top.poly(upper, false).stroke({ width: s.rimWidth, color: treadColor(palette, s.rimLight), alpha: s.rimAlpha, cap: 'round' });
+      }
+    }
+    if (this.pictures) {
+      this.pictures.addWood(this.pictures.branches, woods.limbs, inset);
+      this.pictures.addWood(this.pictures.crossbars, woods.bars, inset);
     }
   }
 
@@ -484,36 +601,4 @@ function trunkBand(trunk: TrunkSample[], u0: number, u1: number): number[] {
     points.push(p.x + u1 * p.halfWidth, p.y);
   }
   return points;
-}
-
-/** Flat [x, y, ...] outlines of a branch: its upper and lower edges, base to tip. */
-function branchOutline(b: Branch): { upper: number[]; lower: number[] } {
-  const upper: number[] = [];
-  const lower: number[] = [];
-  const n = b.points.length;
-  for (let i = 0; i < n; i++) {
-    const p = b.points[i]!;
-    const prev = b.points[Math.max(i - 1, 0)]!;
-    const next = b.points[Math.min(i + 1, n - 1)]!;
-    const len = Math.hypot(next.x - prev.x, next.y - prev.y) || 1;
-    const tx = (next.x - prev.x) / len;
-    const ty = (next.y - prev.y) / len;
-    // Normal that points down the screen (+y), so "lower" is always the underside.
-    let nx = -ty;
-    let ny = tx;
-    if (ny < 0) {
-      nx = -nx;
-      ny = -ny;
-    }
-    const half = b.widths[i]! / 2;
-    upper.push(p.x - nx * half, p.y - ny * half);
-    lower.push(p.x + nx * half, p.y + ny * half);
-  }
-  return { upper, lower };
-}
-
-function reversePairs(flat: number[]): number[] {
-  const out: number[] = [];
-  for (let i = flat.length - 2; i >= 0; i -= 2) out.push(flat[i]!, flat[i + 1]!);
-  return out;
 }

@@ -8,7 +8,7 @@ import { Container } from 'pixi.js';
 import type { GroundConfig, RenderConfig } from '../config';
 import type { TreeData } from '../world/TreeGenerator';
 import type { TreePictureSource } from './TreePictures';
-import { TreeRenderer, type PaletteAt } from './TreeRenderer';
+import { prepareCrowns, TreeRenderer, type PaletteAt } from './TreeRenderer';
 
 export interface StackedChunk {
   index: number;
@@ -56,6 +56,7 @@ export class TreeStack {
 
   /** Redraw every chunk (colours, style or a regenerated tree). */
   redraw(chunks: readonly StackedChunk[], paletteAt: PaletteAt, ground: GroundConfig): void {
+    prepareCrowns(this.style);
     for (const layer of this.layers.values()) layer.renderer.destroy();
     this.layers.clear();
     this.sync(chunks, paletteAt, ground);
