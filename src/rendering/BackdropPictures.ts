@@ -31,6 +31,12 @@ export interface BackdropView {
   speciesLook: { factor: number; tint: number };
 }
 
+/** Where a repeating picture's right side meets its left, in screen px, and how much of that picture shows. */
+export interface Seam {
+  x: number;
+  alpha: number;
+}
+
 /** Px (of the screen, and of the picture) kept out of sight past its top and bottom, where it blends into its other end. */
 const EDGE = 2;
 /** From this share on, pictures cover a layer completely. */
@@ -47,6 +53,8 @@ export class BackdropPictures {
   private readonly species = new Container<TilingSprite>({ label: 'species-pictures' });
   /** Share of the view, 0 to 1, that pictures cover in each layer. */
   private readonly cover = { far: 0, mid: 0, atmosphere: 0 };
+  /** Seams of the far pictures in view, after `render`: few pictures really fit onto themselves. */
+  readonly seams: Seam[] = [];
 
   constructor(private readonly source: PictureSource) {}
 
@@ -58,6 +66,11 @@ export class BackdropPictures {
       { depth: mid.toDepth, view: this.mid },
       { depth: species.depth, view: this.species },
     ];
+  }
+
+  /** Where the far pictures are: their seams are covered right in front of them. */
+  get farView(): Container {
+    return this.far;
   }
 
   /** Opacity left for the drawn silhouettes at `depth` (0 far, 1 near), after `render`. */
@@ -73,7 +86,8 @@ export class BackdropPictures {
   }
 
   render(v: BackdropView): void {
-    const { far, mid, atmosphere, haze } = this.source.config.background;
+    const { far, mid, atmosphere, haze, seamCover } = this.source.config.background;
+    this.seams.length = 0;
     for (const [layer, root, factor] of [['far', this.far, far.factor], ['mid', this.mid, mid.factor]] as const) {
       this.drawBands(layer, root, v, 1, (sprite, band) => {
         // As tall as the screen plus what the layer scrolls while the band is in view: climbing
@@ -81,6 +95,10 @@ export class BackdropPictures {
         const travel = Math.max(factor, 0) * band.span;
         const edge = fitHeight(sprite, v.screenH + travel);
         sprite.tilePosition.set(-v.camX * factor, band.progress * travel - travel - edge);
+        if (layer !== 'far' || !(seamCover > 0)) return;
+        const period = Math.max(sprite.texture.width * sprite.tileScale.x, MIN_TILE);
+        const first = Math.ceil((-seamCover / 2 - sprite.tilePosition.x) / period);
+        for (let x = sprite.tilePosition.x + first * period; x < v.screenW + seamCover / 2; x += period) this.seams.push({ x, alpha: band.weight });
       });
     }
     this.drawBands('atmosphere', this.atmosphere as Container<TilingSprite>, v, atmosphere.alpha, (sprite) => {

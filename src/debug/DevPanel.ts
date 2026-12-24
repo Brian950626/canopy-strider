@@ -463,7 +463,7 @@ const BAND: Range = [-1, 1, 0.01];
 
 /** Pictures (assets.config.json): behind the tree, on it, and what keeps its surfaces readable. */
 const PICTURE_RANGES = {
-  background: { brightness: ALPHA, haze: ALPHA },
+  background: { brightness: ALPHA, haze: ALPHA, seamCover: [0, 600, 5] },
   /** fromDepth, toDepth, depth: 0 is the farthest silhouette, 1 the nearest. */
   layer: {
     fromDepth: [0, 1, 0.05],
@@ -549,13 +549,11 @@ const WEATHER_RANGES: Record<string, Record<string, Range>> = {
 const RENDER_RANGES: Record<string, Record<string, Range>> = {
   display: { resolutionCap: [0.5, 4, 0.25] },
   trunk: {
-    shadeFrom: BAND,
+    lightAt: BAND, // where the light falls: -1 the left edge, 1 the right
     shadeAlpha: ALPHA,
-    rimFrom: BAND,
-    rimAlpha: ALPHA,
-    highlightFrom: BAND,
-    highlightTo: BAND,
     highlightAlpha: ALPHA,
+    highlightFocus: [1, 30, 0.5], // higher: a narrower highlight
+    shadeSteps: [8, 160, 1],
     barkStreakCount: [0, 16, 1],
     barkWidth: [0, 12, 0.5],
     barkAlpha: ALPHA,
@@ -608,8 +606,13 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     foliageSize: [0, 500, 1],
     foliageClumps: [0, 10, 1],
     fogMix: ALPHA,
+    aerialFar: ALPHA,
+    aerialNear: ALPHA,
+    softnessFar: ALPHA,
+    softnessNear: ALPHA,
+    opacity: ALPHA,
   },
-  rays: { count: [0, 12, 1], alpha: ALPHA, slant: [-1, 1, 0.01] },
+  rays: { count: [0, 12, 1], alpha: ALPHA, softness: ALPHA, slant: [-1, 1, 0.01] },
   particles: { maxPerKind: [0, 300, 1], cloudMax: [0, 80, 1], cloudBand: ALPHA, alpha: ALPHA, cloudAlpha: ALPHA },
   weatherView: {
     fogMaxAlpha: ALPHA,
@@ -629,9 +632,11 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     canopyBiomeMix: ALPHA,
     canopyPuffs: [0, 24, 1],
     canopyPuffSpread: [0, 1.5, 0.01],
+    canopySoftness: ALPHA,
     rootWidth: [0, 30, 0.5],
     rootAlpha: ALPHA,
     rootCurl: [0, 0.6, 0.01],
+    rootBiomeMix: ALPHA,
     needleAlpha: ALPHA,
     needleBiomeMix: ALPHA,
     needleShade: ALPHA,
@@ -755,6 +760,20 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
   },
   ground: {
     surfaceWidth: [0, 20, 0.5],
+    edgeLight: ALPHA,
+    edgeMoss: ALPHA,
+    barkMix: ALPHA,
+    treadDepth: [0, 200, 1],
+    treadMoss: ALPHA,
+    treadAlpha: ALPHA,
+    siltCount: [0, 200, 1],
+    siltLength: [0, 2000, 10],
+    siltHeight: [0, 200, 1],
+    siltAlpha: ALPHA,
+    contactAlpha: ALPHA,
+    contactDark: ALPHA,
+    contactSpread: [0, 5, 0.05],
+    contactDepth: [0, 600, 5],
     rippleCount: [0, 200, 1],
     rippleWidth: [0, 10, 0.5],
     rippleAlpha: ALPHA,
@@ -1127,7 +1146,7 @@ export class DevPanel {
     f.addButton({ title: '重新載入並檢查 Reload & check' }).on('click', () => this.hooks.onReloadPictures());
     f.addBinding(this.stats, 'pictureList', { ...ro, rows: 14 });
 
-    const { brightness: _brightness, haze: _haze, ...layers } = a.background;
+    const { brightness: _brightness, haze: _haze, seamCover: _seamCover, ...layers } = a.background;
     const background = f.addFolder({ title: 'background 背景', expanded: false });
     bindValues(background, a.background, PICTURE_RANGES.background, noop);
     for (const [name, layer] of Object.entries(layers)) {

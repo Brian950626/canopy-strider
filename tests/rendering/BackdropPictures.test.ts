@@ -142,6 +142,65 @@ describe('biome pictures', () => {
   });
 });
 
+describe('the seam of a far picture, where its right side meets its left', () => {
+  const covers = (m: ReturnType<typeof make>) => ((m.at('seam-covers')?.children ?? []) as Container[]).filter((c) => c.visible);
+
+  it.each([[1280, 720], [1920, 1080], [3440, 1440]])('is always behind a trunk on a %i x %i screen', (w, h) => {
+    const m = make({ 'rootSwamp.far': picture(2048, 1536) });
+    let seen = 0;
+    for (let x = -9000; x <= 9000; x += 450) {
+      m.render(inside.rootSwamp, { w, h, x });
+      const [far] = m.shown('far-pictures');
+      const period = far!.texture.width * far!.tileScale.x;
+      const seams = Array.from({ length: 9 }, (_, k) => far!.tilePosition.x + (k - 4) * period).filter((s) => s >= 0 && s <= w);
+      for (const seam of seams) {
+        seen++;
+        const cover = covers(m).find((c) => Math.abs(c.x - seam) < 1e-6);
+        expect(cover, `seam at ${seam}, camera at ${x}`).toBeDefined();
+        const { left, right, top, bottom } = cover!.getBounds();
+        expect(right - left).toBeGreaterThanOrEqual(m.config.assets.background.seamCover);
+        expect(top <= 0 && bottom >= h).toBe(true);
+      }
+    }
+    expect(seen).toBeGreaterThan(10);
+  });
+
+  it('needs no trunk without a picture, nor with the slider at 0', () => {
+    const m = make({ 'rootSwamp.far': picture(2048, 1536) });
+    m.render(inside.rootSwamp, { w: 3440 });
+    expect(covers(m).length).toBeGreaterThan(0);
+    m.config.assets.background.seamCover = 0;
+    m.render(inside.rootSwamp, { w: 3440 });
+    expect(covers(m)).toEqual([]);
+    m.config.assets.background.seamCover = 120;
+    delete m.pictures.ready['rootSwamp.far'];
+    m.render(inside.rootSwamp, { w: 3440 });
+    expect(covers(m)).toEqual([]);
+  });
+
+  it('stays covered when a mid picture takes the place of the silhouettes: the trunk stands between the two', () => {
+    const m = make({ 'rootSwamp.far': picture(2048, 1536), 'rootSwamp.mid': picture() });
+    m.render(inside.rootSwamp, { w: 3440 });
+    expect(covers(m).length).toBeGreaterThan(0);
+    for (let node: Container | null = covers(m)[0]!; node; node = node.parent) expect(node.visible && node.alpha === 1, node.label).toBe(true);
+    const order = m.at('silhouettes').children.map((c) => c.label);
+    expect(order.indexOf('seam-covers')).toBe(order.indexOf('far-pictures') + 1);
+    expect(order.indexOf('mid-pictures')).toBeGreaterThan(order.indexOf('seam-covers'));
+    m.bg.rebuild(9); // a slider moved
+    m.render(inside.rootSwamp, { w: 3440 });
+    expect(m.at('silhouettes').children.map((c) => c.label)).toEqual(order);
+  });
+
+  it('gets a trunk that fades with its picture at a biome edge', () => {
+    const m = make({ 'rootSwamp.far': picture(2048, 1536) });
+    m.render(EDGE + 200, { w: 3440 });
+    const share = m.shown('far-pictures')[0]!.alpha;
+    expect(share).toBeLessThan(1);
+    for (const cover of covers(m)) expect(cover.alpha).toBeCloseTo(share, 9);
+    expect(covers(m).length).toBeGreaterThan(0);
+  });
+});
+
 describe('the atmosphere picture', () => {
   it('covers the screen in front of the background layers and drifts on its own', () => {
     const { config, render, shown } = make({ 'rootSwamp.atmosphere': picture(400, 200) });

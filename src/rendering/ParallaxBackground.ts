@@ -2,24 +2,30 @@
  * Background of the greatwood, all procedural unless there are pictures for it:
  * - sky in the biome's background colour;
  * - 5 parallax layers of distant giant trunks with foliage clumps. Each layer's tile is drawn
- *   once in white and tiled with shared GraphicsContexts; every frame only its tint (between
- *   far and near silhouette colours, fogged toward the sky with depth) and offset change;
- * - god rays: slanted additive light shafts that sway slowly, brightness per biome;
+ *   once in white, with soft edges, and tiled with shared GraphicsContexts; every frame only its
+ *   tint and offset change. The tint lies between the far and near silhouette colours, fogged
+ *   toward the sky with depth and then greyed by the air, so the whole background stays quiet
+ *   and cool behind the warm bark;
+ * - god rays: slanted additive light shafts that sway slowly and fade out to their sides, one
+ *   shape that all of them share, brightness per biome;
  * - ambient particles (AmbientParticles) drawn in world space: fireflies, petals, spores,
  *   cloud puffs, in the biome's particle colour.
  * Pictures (BackdropPictures), where there are any, take the place of the silhouettes at their
- * depth. In wireframe mode only the sky is left, so the outlines in front of it are easy to see.
+ * depth; a soft trunk hides the seam where a far one repeats. In wireframe mode only the sky is left, so the outlines in front of it are easy to see.
  * `view` goes behind the world (screen space); `particleView` goes inside the world.
  */
 import { Container, Graphics, GraphicsContext } from 'pixi.js';
 import type { PictureSource } from '../assets/AssetLoader';
 import type { RenderConfig } from '../config';
-import { lerpColor } from '../core/Color';
+import { lerpColor, parseHex } from '../core/Color';
+import { clamp, lerp } from '../core/MathUtils';
 import { SeededRandom } from '../core/SeededRandom';
 import type { BiomeSample } from '../world/BiomeManager';
 import type { SpeciesShare } from '../world/EndlessWorld';
 import type { AmbientParticles } from './AmbientParticles';
 import { BackdropPictures } from './BackdropPictures';
+import { smooth } from './Shading';
+import { softEllipse, softFill, softShapes } from './SoftShapes';
 
 interface Layer {
   context: GraphicsContext;
@@ -33,6 +39,10 @@ interface Layer {
 const SILHOUETTE_SALT = 0x5117;
 /** Safety floor for the tile size so a slider at 0 cannot ask for millions of tiles. */
 const MIN_TILE = 100;
+/** Strips across a light shaft: enough that its fade to the sides has no visible steps. */
+const RAY_STRIPS = 24;
+/** Softness of the trunks that hide seams: their middle has to stay solid. */
+const SEAM_SOFTNESS = 0.7;
 /** Relative sizes of the stacked ellipses in a cloud puff (shape, not a tuning value). */
 const PUFF_RINGS = [1, 0.7, 0.45] as const;
 
@@ -41,8 +51,16 @@ export class ParallaxBackground {
   readonly particleView = new Graphics({ label: 'ambient-particles' });
   private readonly sky = new Graphics({ label: 'sky' });
   private readonly layerRoot = new Container({ label: 'silhouettes' });
-  private readonly rays = new Graphics({ label: 'god-rays' });
+  private readonly rays = new Container<Graphics>({ label: 'god-rays' });
+  /** One light shaft in white, its top in the middle at 0, 0. */
+  private readonly shaft = new GraphicsContext();
+  /** What `shaft` was drawn for. */
+  private shaftShape = '';
+  /** Trunks over the seams of the far pictures; right in front of those once there is one to hide. */
+  private readonly covers = new Container<Graphics>({ label: 'seam-covers' });
   private readonly backdrop: BackdropPictures | null;
+  /** A soft-edged trunk, 1 px wide and high. */
+  private readonly seamTrunk = new GraphicsContext();
   private layers: Layer[] = [];
 
   constructor(
@@ -51,6 +69,7 @@ export class ParallaxBackground {
     private readonly pictures: PictureSource | null = null,
   ) {
     this.rays.blendMode = 'add';
+    this.seamTrunk.rect(-0.5, 0, 1, 1).fill(softFill(softShapes(SEAM_SOFTNESS).bar, 0xffffff, 1));
     this.backdrop = pictures && new BackdropPictures(pictures);
     this.view.addChild(this.sky, this.layerRoot);
     if (this.backdrop) this.view.addChild(this.backdrop.atmosphere, this.backdrop.veil);
@@ -74,19 +93,25 @@ export class ParallaxBackground {
       const depth = count === 1 ? 1 : i / (count - 1); // 0 far .. 1 near
       const scale = 0.4 + 0.6 * depth;
       const context = new GraphicsContext();
+      const soft = softShapes(lerp(p.softnessFar, p.softnessNear, depth));
+      const clumps: { x: number; y: number; r: number }[] = [];
       const trees = Math.max(1, Math.round(p.treesPerTile));
       for (let t = 0; t < trees; t++) {
         const x = ((t + rng.range(0.1, 0.9)) / trees) * tileW;
         const w = rng.range(p.trunkWidthMin, p.trunkWidthMax) * scale;
-        context.rect(x - w / 2, 0, w, tileH).fill(0xffffff);
-        const clumps = Math.max(0, Math.round(p.foliageClumps));
-        for (let c = 0; c < clumps; c++) {
+        context.rect(x - (w / 2) * soft.grow, 0, w * soft.grow, tileH);
+        const count = Math.max(0, Math.round(p.foliageClumps));
+        for (let c = 0; c < count; c++) {
           const cy = rng.range(0, tileH);
           const r = p.foliageSize * scale * rng.range(0.6, 1.2);
           const side = rng.chance(0.5) ? 1 : -1;
-          context.ellipse(x + side * (w / 2 + r * 0.6), cy, r, r * 0.55).fill(0xffffff);
+          clumps.push({ x: x + side * (w / 2 + r * 0.6), y: cy, r });
         }
       }
+      const opacity = clamp(p.opacity, 0, 1);
+      context.fill(softFill(soft.bar, 0xffffff, opacity));
+      for (const { x, y, r } of clumps) softEllipse(context, soft, x, y, r, r * 0.55);
+      if (clumps.length > 0) context.fill(softFill(soft.disc, 0xffffff, opacity));
       const root = new Container({ label: `silhouette-layer-${i}` });
       this.layers.push({ context, root, tiles: [], depth });
     }
@@ -113,49 +138,76 @@ export class ParallaxBackground {
     this.layerRoot.visible = this.rays.visible = !wireframe;
 
     /** Scroll speed and colour of a silhouette at `depth`. */
-    const lookAt = (depth: number) => ({
-      factor: p.factorFar + (p.factorNear - p.factorFar) * depth,
-      tint: lerpColor(lerpColor(pal.farSilhouette, pal.nearSilhouette, depth), pal.background, p.fogMix * (1 - depth)),
-    });
+    const air = parseHex(p.aerialColor);
+    const lookAt = (depth: number) => {
+      const fogged = lerpColor(lerpColor(pal.farSilhouette, pal.nearSilhouette, depth), pal.background, p.fogMix * (1 - depth));
+      return { factor: lerp(p.factorFar, p.factorNear, depth), tint: lerpColor(fogged, air, lerp(p.aerialFar, p.aerialNear, depth)) };
+    };
     if (this.backdrop && this.pictures) {
       const speciesLook = lookAt(this.pictures.config.background.species.depth);
       this.backdrop.render({ screenW, screenH, camX, camAltitude, time, sample, species, speciesLook });
     }
 
     const { width: tileW, height: tileH } = tileSize(p);
-    const cols = Math.ceil(Math.max(screenW, 0) / tileW) + 1;
-    const rows = Math.ceil(Math.max(screenH, 0) / tileH) + 1;
     for (const layer of this.layers) {
       layer.root.alpha = this.backdrop?.silhouetteAlpha(layer.depth) ?? 1;
       layer.root.visible = layer.root.alpha > 0;
-      while (layer.tiles.length < cols * rows) {
-        const tile = new Graphics(layer.context);
-        layer.tiles.push(tile);
-        layer.root.addChild(tile);
-      }
       const { factor, tint } = lookAt(layer.depth);
-      const ox = mod(-camX * factor, tileW) - tileW;
-      const oy = mod(camAltitude * factor, tileH) - tileH;
+      const { minX, maxX, minY, maxY } = layer.context.bounds;
+      const columns = repeats(mod(-camX * factor, tileW), tileW, minX, maxX, screenW);
+      const rows = repeats(mod(camAltitude * factor, tileH), tileH, minY, maxY, screenH);
+      while (layer.tiles.length < columns.length * rows.length) layer.tiles.push(layer.root.addChild(new Graphics(layer.context)));
       layer.tiles.forEach((tile, k) => {
-        tile.visible = k < cols * rows;
+        tile.visible = k < columns.length * rows.length;
+        if (!tile.visible) return;
         tile.tint = tint;
-        tile.position.set(ox + (k % cols) * tileW, oy + Math.floor(k / cols) * tileH);
+        tile.position.set(columns[k % columns.length]!, rows[Math.floor(k / columns.length)]!);
       });
     }
+    if (this.backdrop && this.pictures) this.coverSeams(this.backdrop, screenH, lookAt(this.pictures.config.background.far.toDepth).tint);
+    this.shineRays(screenW, screenH, sample, time);
+  }
 
+  /** Place the light shafts. Their shape is drawn once: only where they are and how bright changes with every frame. */
+  private shineRays(screenW: number, screenH: number, sample: BiomeSample, time: number): void {
     const r = this.style.rays;
-    const g = this.rays.clear();
-    const alpha = r.alpha * sample.atmosphere.rayIntensity;
-    if (alpha <= 0.001) return;
-    const n = Math.max(0, Math.round(r.count));
-    for (let i = 0; i < n; i++) {
-      const x = screenW / 2 + (i - (n - 1) / 2) * (r.spread / Math.max(n, 1)) + Math.sin(time * r.swaySpeed * Math.PI * 2 + i * 1.7) * r.swayAmount;
-      const drift = r.slant * screenH;
-      g.poly([x - r.width * 0.3, 0, x + r.width * 0.3, 0, x + drift + r.width, screenH, x + drift - r.width, screenH]).fill({
-        color: pal.rays,
-        alpha: alpha * (0.6 + 0.4 * Math.sin(time * r.swaySpeed * 3 + i)),
-      });
+    const drift = r.slant * screenH;
+    const shape = [screenH, drift, r.width, r.softness].join();
+    if (shape !== this.shaftShape) {
+      this.shaftShape = shape;
+      this.shaft.clear();
+      // Side by side, not on top of each other: light this faint would lose its colour to rounding.
+      for (let k = 0; k < RAY_STRIPS; k++) {
+        const [a, b] = [(2 * k) / RAY_STRIPS - 1, (2 * (k + 1)) / RAY_STRIPS - 1];
+        const alpha = r.softness > 0 ? smooth((1 - Math.abs(a + b) / 2) / r.softness) : 1;
+        this.shaft.poly([a * r.width * 0.3, 0, b * r.width * 0.3, 0, drift + b * r.width, screenH, drift + a * r.width, screenH]).fill({ color: 0xffffff, alpha });
+      }
     }
+    const alpha = r.alpha * sample.atmosphere.rayIntensity;
+    const n = alpha > 0.001 ? Math.max(0, Math.round(r.count)) : 0;
+    while (this.rays.children.length < n) this.rays.addChild(new Graphics(this.shaft));
+    this.rays.children.forEach((ray, i) => {
+      ray.visible = i < n;
+      if (!ray.visible) return;
+      ray.x = screenW / 2 + (i - (n - 1) / 2) * (r.spread / n) + Math.sin(time * r.swaySpeed * Math.PI * 2 + i * 1.7) * r.swayAmount;
+      ray.alpha = alpha * (0.6 + 0.4 * Math.sin(time * r.swaySpeed * 3 + i));
+      ray.tint = sample.palette.rays;
+    });
+  }
+
+  /** Stand a trunk of the silhouettes' colour in front of each seam of the far pictures, behind everything nearer. */
+  private coverSeams({ seams, farView }: BackdropPictures, screenH: number, tint: number): void {
+    if (seams.length > 0 && !this.covers.parent) this.layerRoot.addChildAt(this.covers, this.layerRoot.getChildIndex(farView) + 1);
+    while (this.covers.children.length < seams.length) this.covers.addChild(new Graphics(this.seamTrunk));
+    this.covers.children.forEach((cover, k) => {
+      const seam = seams[k];
+      cover.visible = seam !== undefined;
+      if (!seam) return;
+      cover.position.set(seam.x, 0);
+      cover.scale.set(this.pictures!.config.background.seamCover, screenH);
+      cover.alpha = seam.alpha;
+      cover.tint = tint;
+    });
   }
 
   /** Draw the ambient particles (world space). */
@@ -191,6 +243,18 @@ export class ParallaxBackground {
 
 function tileSize(p: RenderConfig['parallax']): { width: number; height: number } {
   return { width: Math.max(p.tileWidth, MIN_TILE), height: Math.max(p.tileHeight, MIN_TILE) };
+}
+
+/**
+ * Where to put a tile that repeats every `size` px, so that all of it that reaches into the screen
+ * is there: its shapes span `min` to `max`, and may hang over its edges. `at` is one of the places.
+ */
+function repeats(at: number, size: number, min: number, max: number, screen: number): number[] {
+  const first = Math.ceil((-max - at) / size);
+  const last = Math.floor((screen - min - at) / size);
+  // Never many more than fill the screen, however small a slider makes the tile.
+  const count = clamp(last - first + 1, 0, Math.ceil(Math.max(screen, 0) / size) + 2);
+  return Array.from({ length: count }, (_, i) => at + (first + i) * size);
 }
 
 function mod(value: number, size: number): number {

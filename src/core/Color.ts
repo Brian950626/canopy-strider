@@ -19,3 +19,13 @@ export function lerpColor(a: number, b: number, t: number): number {
   };
   return channel(16) | channel(8) | channel(0);
 }
+
+/** The colour that turns `from` into `to` when multiplied with it, as far as darkening can (at most white). */
+export function darkenTo(from: number, to: number): number {
+  const channel = (shift: number) => {
+    const target = (to >> shift) & 0xff;
+    const start = (from >> shift) & 0xff;
+    return (target >= start ? 0xff : Math.round((target / start) * 0xff)) << shift;
+  };
+  return channel(16) | channel(8) | channel(0);
+}

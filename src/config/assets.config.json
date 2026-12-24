@@ -272,8 +272,9 @@
       "tile": 1400,
       "alpha": 0.6
     },
-    "brightness": 0.65,
-    "haze": 0.35
+    "brightness": 0.5,
+    "haze": 0.5,
+    "seamCover": 220
   },
   "tree": {
     "trunkTile": {
@@ -292,7 +293,7 @@
   },
   "foreground": {
     "edgeWidth": 3,
-    "edgeLight": 0.7,
+    "edgeLight": 0.45,
     "edgeAlpha": 0.95,
     "outlineWidth": 2.5,
     "outlineDark": 0.8,
