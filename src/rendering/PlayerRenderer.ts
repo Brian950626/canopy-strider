@@ -5,15 +5,20 @@
  * The body and glider shapes are rebuilt only when their style or size changes (rebuild());
  * each frame only moves them and redraws the few dynamic lines (vine, scarf, reticle,
  * ghosts), all at the interpolated render position so they stay smooth at any refresh rate.
+ *
+ * With her pictures loaded (PlayerPictures), Aoi takes the place of the body, scarf, glider and
+ * ghosts drawn here; the vine and the reticle stay. Without them nothing here changes.
  */
 import { Container, Graphics } from 'pixi.js';
+import type { PictureSource } from '../assets/AssetLoader';
 import type { GrappleConfig, PlayerConfig, RenderConfig } from '../config';
 import type { Vec2 } from '../core/MathUtils';
 import type { PlayerEntity } from '../entities/player/PlayerEntity';
 import type { Ghost, Squash } from './JuicyEffects';
+import { PlayerPictures } from './PlayerPictures';
 
 export interface PlayerRenderSettings {
-  player: Pick<PlayerConfig, 'width' | 'height'>;
+  player: Pick<PlayerConfig, 'width' | 'height' | 'runSpeed'>;
   grapple: Pick<GrappleConfig, 'maxRange'>;
 }
 
@@ -33,22 +38,37 @@ export class PlayerRenderer {
   private readonly gliderLayer = new Graphics({ label: 'glider' });
   private readonly trailLayer = new Graphics({ label: 'afterimages' });
   private readonly aimLayer = new Graphics({ label: 'aim' });
+  private readonly pictures: PlayerPictures | null;
   private readonly scratch: Vec2 = { x: 0, y: 0 };
 
   constructor(
     private readonly style: RenderConfig,
     private readonly settings: PlayerRenderSettings,
+    pictures?: PictureSource,
   ) {
+    this.pictures = pictures ? new PlayerPictures(pictures, settings.player) : null;
     // Squash and stretch act in world orientation, outside the facing mirror, so diagonal
     // stretches do not flip when the player turns.
     this.mirror.addChild(this.scarfLayer, this.bodyLayer, this.gliderLayer);
+    if (this.pictures) this.mirror.addChild(this.pictures.view);
     this.squashUnaxis.addChild(this.mirror);
     this.squashScale.addChild(this.squashUnaxis);
     this.squashAxis.addChild(this.squashScale);
     this.figure.addChild(this.squashAxis);
     // Afterimages sit behind the figure; the vine is drawn over it so it ends in the hands.
     this.view.addChild(this.rangeLayer, this.trailLayer, this.figure, this.ropeLayer, this.aimLayer);
+    if (this.pictures) this.view.addChildAt(this.pictures.trail, this.view.getChildIndex(this.figure));
     this.rebuild();
+  }
+
+  /** Whether Aoi is on screen or the drawn figure, for the DevPanel. */
+  get figureInfo(): string {
+    return this.pictures?.info ?? '程式繪圖';
+  }
+
+  /** After a respawn or teleport: she starts from rest. */
+  reset(): void {
+    this.pictures?.reset();
   }
 
   /** Redraw the body shape after a colour or size change. */
@@ -89,18 +109,20 @@ export class PlayerRenderer {
     const pos = entity.renderPosition(alpha, this.scratch);
     const { vel, facing } = entity.body;
 
+    const painted = this.pictures?.update(entity, pos) ?? false;
     // Pivot: the feet for landings (the soles stay on the ground), the centre for dashes.
-    // On the vine the centre (where the vine ends) must not move, so pivot there.
+    // On the vine the point where it ends must not move, so pivot there: Aoi's hands or the centre.
     const atFeet = !entity.anchor && (!squash || squash.pivot === 'feet');
-    const pivotDrop = atFeet ? this.settings.player.height / 2 : 0;
-    this.figure.position.set(pos.x, pos.y + pivotDrop);
-    this.mirror.position.set(0, -pivotDrop);
+    const pivot = this.pictures?.hand ?? { x: 0, y: atFeet ? this.settings.player.height / 2 : 0 };
+    this.figure.position.set(pos.x + pivot.x, pos.y + pivot.y);
+    this.mirror.position.set(-pivot.x, -pivot.y);
     this.mirror.scale.x = facing;
     const angle = squash?.angle ?? 0;
     this.squashAxis.rotation = angle;
     this.squashUnaxis.rotation = -angle;
     this.squashScale.scale.set(squash?.along ?? 1, squash?.across ?? 1);
-    const gliding = entity.state === 'gliding';
+    this.bodyLayer.visible = this.scarfLayer.visible = !painted;
+    const gliding = entity.state === 'gliding' && !painted;
     this.gliderLayer.visible = gliding;
     // Pitch the canopy with the flight path (mirrored figure space, so |vx|), within maxPitch:
     // rising straight up in a thermal must not stand the wing on its side.
@@ -108,8 +130,9 @@ export class PlayerRenderer {
       const max = this.style.glider.maxPitch;
       this.gliderLayer.rotation = Math.max(-max, Math.min(max, Math.atan2(vel.y, Math.abs(vel.x))));
     }
-    this.drawTrail(ghosts);
-    this.drawScarf(vel, facing, time);
+    this.drawTrail(painted ? [] : ghosts);
+    if (painted) this.pictures?.drawTrail(ghosts, this.style.juice.trailLifetime, this.style.juice.trailAlpha, this.style.player.cloak);
+    else this.drawScarf(vel, facing, time);
     this.drawRange(pos, entity);
     this.drawVine(entity, alpha);
     this.drawAim(entity);
@@ -117,6 +140,7 @@ export class PlayerRenderer {
 
   destroy(): void {
     this.view.destroy({ children: true });
+    this.pictures?.destroy();
   }
 
   private drawTrail(ghosts: readonly Ghost[]): void {
@@ -180,12 +204,17 @@ export class PlayerRenderer {
     if (!entity.anchor || rope.pointCount < 2) return;
 
     const p = this.scratch;
+    // It ends at the body's centre, or in Aoi's hands a little nearer the anchor.
+    const hand = this.pictures?.hand ?? null;
+    const end = rope.point(rope.pointCount - 1, alpha);
+    const reach = hand ? Math.hypot(hand.x, hand.y) : 0;
     const trace = () => {
       for (let i = 0; i < rope.pointCount; i++) {
         rope.point(i, alpha, p);
         if (i === 0) g.moveTo(p.x, p.y);
-        else g.lineTo(p.x, p.y);
+        else if (!hand || Math.hypot(p.x - end.x, p.y - end.y) > reach) g.lineTo(p.x, p.y);
       }
+      if (hand) g.lineTo(end.x + hand.x, end.y + hand.y);
     };
     if (r.shadeWidth > 0) {
       trace();

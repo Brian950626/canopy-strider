@@ -60,6 +60,9 @@ export type BiomeId = keyof AssetsJson['biomes'];
 /** Picture layers of a biome, and picture parts of a tree species. */
 export type BiomeLayer = keyof AssetsJson['specs']['biomes'];
 export type SpeciesPart = keyof AssetsJson['specs']['species'];
+/** What Aoi, the climber, can be seen doing; each is a row of frames. */
+export type CharacterClip = keyof AssetsJson['character']['clips'];
+export type CharacterConfig = AssetsConfig['character'];
 /** What a picture should be like; `seamless`: x (left-right), xy (all four sides) or none. */
 export type PictureSpec = AssetsJson['specs']['biomes']['far'];
 export interface AssetsConfig extends Omit<AssetsJson, 'biomes' | 'species'> {

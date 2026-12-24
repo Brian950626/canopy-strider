@@ -10,7 +10,7 @@
  * - Never `import` a picture file: while it is missing, that breaks the build.
  */
 import type { Texture } from 'pixi.js';
-import type { ArchetypeId, AssetsConfig, BiomeLayer, PictureSpec, SpeciesPart } from '../config';
+import type { ArchetypeId, AssetsConfig, BiomeLayer, CharacterClip, PictureSpec, SpeciesPart } from '../config';
 
 /**
  * procedural: everything drawn by the game; hybrid: pictures where there are any, the rest
@@ -40,6 +40,11 @@ export function speciesSlot(species: ArchetypeId, part: SpeciesPart, biome?: str
   return biome === undefined ? `${species}.${part}` : `${species}.${part}.${biome}`;
 }
 
+/** The slot of one frame of Aoi's, `frame` counted from 0 (its file from 1). */
+export function characterSlot(clip: CharacterClip, frame: number): string {
+  return `aoi.${clip}.${frame + 1}`;
+}
+
 export function manifestOf(config: AssetsConfig): PictureSlot[] {
   const slots: PictureSlot[] = [];
   const add = (id: string, path: string | null | undefined, spec: PictureSpec) => {
@@ -56,6 +61,9 @@ export function manifestOf(config: AssetsConfig): PictureSlot[] {
     for (const [biome, own] of Object.entries(pictures.byBiome)) {
       for (const part of parts) add(speciesSlot(species, part, biome), own[part], config.specs.species[part]);
     }
+  }
+  for (const clip of Object.keys(config.character.clips) as CharacterClip[]) {
+    config.character.clips[clip].frames.forEach((path, frame) => add(characterSlot(clip, frame), path, config.specs.character[clip]));
   }
   return slots;
 }

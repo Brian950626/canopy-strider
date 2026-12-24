@@ -1,6 +1,6 @@
 import { Texture } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
-import { biomeSlot, fileFor, manifestOf, renderModeOf, speciesPicture, speciesSlot, urlOf } from '../../src/assets/AssetManifest';
+import { biomeSlot, characterSlot, fileFor, manifestOf, renderModeOf, speciesPicture, speciesSlot, urlOf } from '../../src/assets/AssetManifest';
 import { createConfig } from '../../src/config';
 
 const SOURCES = import.meta.glob<string>('../../src/**/*.ts', { eager: true, query: '?raw', import: 'default' });
@@ -26,6 +26,19 @@ describe('manifestOf', () => {
     const ids = manifestOf(createConfig().assets).map((s) => s.id);
     expect(ids).toContain(speciesSlot('banyan', 'aerialRoot'));
     expect(ids).not.toContain(speciesSlot('spiralFir', 'aerialRoot'));
+  });
+
+  it("has a slot for every frame of every clip of Aoi's", () => {
+    const { assets } = createConfig();
+    const slots = manifestOf(assets);
+    for (const clip of ['idle', 'run', 'swing', 'glide'] as const) {
+      const { frames } = assets.character.clips[clip];
+      expect(frames.length, clip).toBe(4);
+      frames.forEach((path, k) => {
+        expect(slots).toContainEqual({ id: characterSlot(clip, k), path, spec: assets.specs.character[clip] });
+      });
+    }
+    expect(characterSlot('run', 0)).toBe('aoi.run.1');
   });
 
   it('adds a slot when a species looks different in one biome', () => {

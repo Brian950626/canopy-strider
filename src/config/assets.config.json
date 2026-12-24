@@ -48,6 +48,117 @@
       "byBiome": {}
     }
   },
+  "character": {
+    "clips": {
+      "idle": {
+        "frames": [
+          "characters/aoi/idle-1",
+          "characters/aoi/idle-2",
+          "characters/aoi/idle-3",
+          "characters/aoi/idle-4"
+        ],
+        "loop": "pingpong",
+        "fps": 4,
+        "pivotX": 0.5,
+        "pivotY": 0.97,
+        "cape": {
+          "x": 0.5,
+          "inner": 0.06,
+          "reach": 0.15,
+          "top": 0.42,
+          "bottom": 0.74,
+          "front": 0.6
+        }
+      },
+      "run": {
+        "frames": [
+          "characters/aoi/run-1",
+          "characters/aoi/run-2",
+          "characters/aoi/run-3",
+          "characters/aoi/run-4"
+        ],
+        "loop": "cycle",
+        "fps": 10,
+        "pivotX": 0.5,
+        "pivotY": 0.97,
+        "cape": {
+          "x": 0.5,
+          "inner": 0.04,
+          "reach": 0.24,
+          "top": 0.4,
+          "bottom": 0.72,
+          "front": 0
+        }
+      },
+      "swing": {
+        "frames": [
+          "characters/aoi/swing-1",
+          "characters/aoi/swing-2",
+          "characters/aoi/swing-3",
+          "characters/aoi/swing-4"
+        ],
+        "loop": "pingpong",
+        "fps": 5,
+        "pivotX": 0.62,
+        "pivotY": 0.2,
+        "cape": {
+          "x": 0.46,
+          "inner": 0.02,
+          "reach": 0.22,
+          "top": 0.28,
+          "bottom": 0.66,
+          "front": 0
+        }
+      },
+      "glide": {
+        "frames": [
+          "characters/aoi/glide-1",
+          "characters/aoi/glide-2",
+          "characters/aoi/glide-3",
+          "characters/aoi/glide-4"
+        ],
+        "loop": "pingpong",
+        "fps": 6,
+        "pivotX": 0.56,
+        "pivotY": 0.47,
+        "cape": {
+          "x": 0.56,
+          "inner": 0.08,
+          "reach": 0.4,
+          "top": 0.08,
+          "bottom": 0.72,
+          "front": 1
+        }
+      }
+    },
+    "look": {
+      "frameHeight": 104,
+      "runFrom": 40,
+      "runTo": 15,
+      "hopRate": 3.2,
+      "hop": 3,
+      "rock": 0.05,
+      "airTilt": 0.18,
+      "glidePitch": 0.35,
+      "ropeAngle": 0.23,
+      "swingFollow": 0.9,
+      "swingMaxTilt": 1.3,
+      "swingRaise": 24,
+      "tiltSharpness": 14
+    },
+    "cloth": {
+      "flutter": 0.02,
+      "flutterSpeed": 11,
+      "waves": 1.5,
+      "calm": 0.25,
+      "fullSpeed": 700,
+      "lag": 0.0016,
+      "lift": 0.6,
+      "stiffness": 130,
+      "damping": 9,
+      "maxSway": 0.09
+    }
+  },
   "specs": {
     "biomes": {
       "far": {
@@ -106,7 +217,37 @@
         "height": 512,
         "seamless": "none",
         "transparent": true,
-        "note": "深色樹洞加一圈淺灰階樹皮邊，置中，洞口約佔八成"
+        "note": "直向 1:2；深色內凹的洞口約佔八成，外圈一道細細的淺灰樹皮邊，置中；不要畫整截樹樁"
+      }
+    },
+    "character": {
+      "idle": {
+        "width": 256,
+        "height": 256,
+        "seamless": "none",
+        "transparent": true,
+        "note": "葵站著，全彩，面向右；鞋底中央對準左右 50%、上下 97%"
+      },
+      "run": {
+        "width": 256,
+        "height": 256,
+        "seamless": "none",
+        "transparent": true,
+        "note": "葵跑步，全彩，面向右；跳躍、下落和衝刺用第 1 格。鞋底對準左右 50%、上下 97%"
+      },
+      "swing": {
+        "width": 256,
+        "height": 256,
+        "seamless": "none",
+        "transparent": true,
+        "note": "葵抓著藤蔓，全彩，面向右；握拳處對準左右 62%、上下 20%，拳頭上方不要畫繩子"
+      },
+      "glide": {
+        "width": 256,
+        "height": 256,
+        "seamless": "none",
+        "transparent": true,
+        "note": "葵張開披風滑翔，全彩，面向右；胸口對準左右 56%、上下 47%"
       }
     }
   },

@@ -52,6 +52,8 @@ export interface LoopStats {
   specials: string;
   /** Mode, and in endless mode the loaded chunks, the cloud floor and the loaded top. */
   endless: string;
+  /** The climber on screen: Aoi's clip and frame, or the drawn figure and what she lacks. */
+  figure: string;
   /** Pictures (public/assets/): how many are in use, and every file the game can use, one a line. */
   pictures: string;
   pictureList: string;
@@ -484,6 +486,36 @@ const PICTURE_RANGES = {
   },
   trunkTile: { banyan: [16, 2048, 1], spiralFir: [16, 2048, 1], windHollow: [16, 2048, 1] },
   foreground: { edgeWidth: [0, 12, 0.5], edgeLight: ALPHA, edgeAlpha: ALPHA, outlineWidth: [0, 12, 0.5], outlineDark: ALPHA, outlineAlpha: ALPHA },
+  look: {
+    frameHeight: [32, 320, 1],
+    runFrom: [0, 400, 5],
+    runTo: [0, 400, 5],
+    hopRate: [0, 10, 0.1],
+    hop: [0, 20, 0.5],
+    rock: [0, 0.5, 0.01],
+    airTilt: [-1, 1, 0.01],
+    glidePitch: [0, 1.5, 0.01],
+    ropeAngle: [-1, 1, 0.01],
+    swingFollow: ALPHA,
+    swingMaxTilt: [0, 3.1, 0.05],
+    swingRaise: [-60, 80, 1],
+    tiltSharpness: [0, 60, 1],
+  },
+  cloth: {
+    flutter: [0, 0.2, 0.002],
+    flutterSpeed: [0, 40, 0.5],
+    waves: [0, 6, 0.1],
+    calm: ALPHA,
+    fullSpeed: [50, 2000, 10],
+    lag: [0, 0.01, 0.0001],
+    lift: [0, 2, 0.05],
+    stiffness: [0, 600, 5],
+    damping: [0, 60, 0.5],
+    maxSway: [0, 0.4, 0.01],
+  },
+  clip: { fps: [0, 30, 0.5], pivotX: ALPHA, pivotY: ALPHA },
+  /** Where a frame's cape is, as shares of the frame. */
+  cape: { x: ALPHA, inner: ALPHA, reach: ALPHA, top: ALPHA, bottom: ALPHA, front: ALPHA },
   wireframe: { collisionWidth: [0.5, 12, 0.5], shapeWidth: [0.5, 12, 0.5], alpha: ALPHA },
 } satisfies Record<string, Record<string, Range>>;
 
@@ -1090,6 +1122,7 @@ export class DevPanel {
     });
     // Without a label, so that the text has the panel's whole width.
     const ro = { readonly: true, interval: MONITOR_INTERVAL_MS, multiline: true, label: undefined } as const;
+    f.addBinding(this.stats, 'figure', { readonly: true, interval: MONITOR_INTERVAL_MS, label: '角色 figure' });
     f.addBinding(this.stats, 'pictures', { ...ro, rows: 2 });
     f.addButton({ title: '重新載入並檢查 Reload & check' }).on('click', () => this.hooks.onReloadPictures());
     f.addBinding(this.stats, 'pictureList', { ...ro, rows: 14 });
@@ -1103,6 +1136,15 @@ export class DevPanel {
     const tree = f.addFolder({ title: 'tree 樹', expanded: false });
     bindValues(tree, a.tree, PICTURE_RANGES.tree, onTree);
     bindValues(tree.addFolder({ title: 'trunkTile 樹皮多寬重複一次', expanded: false }), a.tree.trunkTile, PICTURE_RANGES.trunkTile, onTree);
+    // Read every frame too, so nothing here needs a redraw.
+    const character = f.addFolder({ title: 'character 葵', expanded: false });
+    bindValues(character.addFolder({ title: 'look 大小與姿勢', expanded: false }), a.character.look, PICTURE_RANGES.look, noop);
+    bindValues(character.addFolder({ title: 'cloth 披風', expanded: false }), a.character.cloth, PICTURE_RANGES.cloth, noop);
+    for (const [name, clip] of Object.entries(a.character.clips)) {
+      const folder = character.addFolder({ title: name, expanded: false });
+      bindValues(folder, clip, PICTURE_RANGES.clip, noop);
+      bindValues(folder.addFolder({ title: 'cape 披風範圍', expanded: false }), clip.cape, PICTURE_RANGES.cape, noop);
+    }
     bindValues(f.addFolder({ title: 'foreground 踏面描邊', expanded: false }), a.foreground, PICTURE_RANGES.foreground, onTree);
     bindValues(f.addFolder({ title: 'wireframe 線框：踏面、外形、圖位', expanded: false }), a.wireframe, PICTURE_RANGES.wireframe, onTree);
   }

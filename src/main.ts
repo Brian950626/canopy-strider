@@ -94,7 +94,7 @@ async function bootstrap(): Promise<void> {
   const world = new Container({ label: 'world' });
   app.stage.addChild(world);
   const treeStack = new TreeStack(config.render, { source: assets, bandsAt: (altitude) => sampleBiome(altitude).bands });
-  const playerRenderer = new PlayerRenderer(config.render, config.physics);
+  const playerRenderer = new PlayerRenderer(config.render, config.physics, assets);
   const windRenderer = new WindRenderer(config.render.wind);
   // Back to front: sky and parallax (screen), the world, then weather veil and HUD (screen).
   const biomes = new BiomeManager(config.biomes);
@@ -413,10 +413,11 @@ async function bootstrap(): Promise<void> {
   });
 
   const altitudeOf = (y: number) => tree.groundY - y;
-  /** Before any respawn or teleport: a chain in flight is not banked, the vine is forgotten. */
+  /** Before any respawn or teleport: a chain in flight is not banked, the vine and her lean are forgotten. */
   const forgetFlight = () => {
     combo.discard();
     specials.forgetHook();
+    playerRenderer.reset();
     drawnRod = null;
   };
   const spawnPlayer = () => {
@@ -464,6 +465,7 @@ async function bootstrap(): Promise<void> {
     flow: '',
     specials: '',
     endless: '',
+    figure: '',
     pictures: '',
     pictureList: '',
     energy: 0,
@@ -721,6 +723,7 @@ async function bootstrap(): Promise<void> {
     worldDirty = visualsDirty = false;
     if (devPanel.visible) {
       checkRules(); // the only place the rules can be changed
+      stats.figure = playerRenderer.figureInfo;
       stats.pictures = pictureSummary(assets);
       stats.pictureList = pictureList(assets);
     }
