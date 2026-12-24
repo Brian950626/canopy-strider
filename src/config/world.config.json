@@ -40,7 +40,9 @@
         "minTipClearance": 48,
         "midAnchorMinLength": 360,
         "midAnchorT": 0.55,
-        "anchorReach": 0
+        "anchorReach": 0,
+        "helixPitch": 0,
+        "helixDepth": 0
       },
       "decor": {
         "rootsPerBranch": 4,
@@ -80,7 +82,17 @@
         "droopChance": 0,
         "droopAfter": 0,
         "droopMinDeg": -22,
-        "droopMaxDeg": -8
+        "droopMaxDeg": -8,
+        "crosswind": 0,
+        "crosswindWave": 2400,
+        "rootHolds": 1,
+        "rootHoldBranch": 600,
+        "rootHoldMin": 150,
+        "rootHoldMax": 290,
+        "ledgeCount": 0,
+        "ledgeFrom": 0.12,
+        "ledgeTo": 0.8,
+        "ledgeReach": 150
       }
     },
     "spiralFir": {
@@ -98,14 +110,14 @@
         "wobbleWavelength": 300
       },
       "branches": {
-        "startAltitude": 300,
+        "startAltitude": 260,
         "topMargin": 200,
         "spacing": 340,
         "spacingJitter": 0.15,
         "sideOffset": 0.5,
         "leftSpacingScale": 1,
         "rightSpacingScale": 1,
-        "minLength": 150,
+        "minLength": 170,
         "maxLength": 260,
         "leftLengthScale": 1,
         "rightLengthScale": 1,
@@ -120,7 +132,9 @@
         "minTipClearance": 40,
         "midAnchorMinLength": 2000,
         "midAnchorT": 0.55,
-        "anchorReach": 200
+        "anchorReach": 200,
+        "helixPitch": 2400,
+        "helixDepth": 0.35
       },
       "decor": {
         "rootsPerBranch": 0,
@@ -148,8 +162,8 @@
         "gapHeight": 780,
         "gapFrom": 0.12,
         "gapTo": 0.6,
-        "gapLiftStrength": 650,
-        "gapLiftRadius": 300,
+        "gapLiftStrength": 820,
+        "gapLiftRadius": 200,
         "gapLiftMargin": 400,
         "gapLiftOffset": 380,
         "gapApproachDrop": 320,
@@ -160,7 +174,17 @@
         "droopChance": 0.3,
         "droopAfter": 1,
         "droopMinDeg": -32,
-        "droopMaxDeg": -12
+        "droopMaxDeg": -12,
+        "crosswind": 0,
+        "crosswindWave": 2400,
+        "rootHolds": 0,
+        "rootHoldBranch": 600,
+        "rootHoldMin": 150,
+        "rootHoldMax": 290,
+        "ledgeCount": 0,
+        "ledgeFrom": 0.12,
+        "ledgeTo": 0.8,
+        "ledgeReach": 150
       }
     },
     "windHollow": {
@@ -200,7 +224,9 @@
         "minTipClearance": 48,
         "midAnchorMinLength": 420,
         "midAnchorT": 0.55,
-        "anchorReach": 0
+        "anchorReach": 0,
+        "helixPitch": 0,
+        "helixDepth": 0
       },
       "decor": {
         "rootsPerBranch": 0,
@@ -216,9 +242,9 @@
         "tierBaseWidth": 0,
         "tierTopWidth": 0,
         "tierTwist": 0,
-        "hollowCount": 4,
-        "hollowFrom": 0.3,
-        "hollowTo": 0.7,
+        "hollowCount": 5,
+        "hollowFrom": 0.12,
+        "hollowTo": 0.85,
         "hollowWidth": 0.62,
         "hollowHeight": 320,
         "barkTint": 0.6
@@ -240,7 +266,17 @@
         "droopChance": 0.15,
         "droopAfter": 1,
         "droopMinDeg": -24,
-        "droopMaxDeg": -8
+        "droopMaxDeg": -8,
+        "crosswind": 130,
+        "crosswindWave": 2600,
+        "rootHolds": 0,
+        "rootHoldBranch": 600,
+        "rootHoldMin": 150,
+        "rootHoldMax": 290,
+        "ledgeCount": 5,
+        "ledgeFrom": 0.12,
+        "ledgeTo": 0.8,
+        "ledgeReach": 150
       }
     }
   },

@@ -93,7 +93,12 @@
     "dischargeTrauma": 0.32,
     "dischargeHitstop": 0.05,
     "comboBankTrauma": 0.12,
-    "comboDropTrauma": 0.3
+    "comboDropTrauma": 0.3,
+    "hurtTrauma": 0.5,
+    "hurtHitstop": 0.06,
+    "shieldTrauma": 0.3,
+    "slipTrauma": 0.18,
+    "rockTrauma": 0.35
   },
   "energyBar": {
     "x": 24,

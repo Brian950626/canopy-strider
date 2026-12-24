@@ -6,7 +6,7 @@
  *   tinted by the biomes it crosses, with the seeds in it;
  * - a line at the record to beat (a small arrow at the top while it is above the window), and
  *   the tick at this run's best;
- * - the cloud floor or the mist tide filling the bar from below;
+ * - the cloud floor, the mist tide or the miasma filling the bar from below;
  * - two lines of text: altitude and record, and how far below the clouds or the tide are.
  */
 import { Container, Graphics, Text } from 'pixi.js';
@@ -62,15 +62,22 @@ export function bandSlices(w: HudWindow, step: number): { index: number; from: n
   return slices;
 }
 
+const BELOW = { clouds: '雲海', tide: '山嵐', miasma: '瘴氣' } as const;
+
+/** How far below the clouds, the tide or the miasma are; `warn` within `warnGap`, once they are over the swamp. */
+export function belowReadout(altitude: number, below: Pick<FallSurface, 'cause' | 'altitude'> | null, warnGap: number): { below: string; warn: boolean } {
+  if (!below) return { below: '', warn: false };
+  const name = BELOW[below.cause];
+  const gap = Math.round(altitude - below.altitude);
+  return { below: gap > 0 ? `${name}在下方 ${gap}` : `沒入${name}`, warn: below.altitude > 0 && gap < warnGap };
+}
+
 /** The two text lines; `warn` when what lies below, once over the swamp, is within `warnGap`. */
 export function endlessReadout(r: EndlessReading, warnGap: number): { height: string; below: string; warn: boolean } {
   const best = Math.round(r.bestAltitude);
   const goal = r.record === null ? `最高 ${best}` : best > r.record && !r.assisted ? `新紀錄 ${best}` : `紀錄 ${r.record}`;
   const height = `海拔 ${Math.round(r.altitude)}    ${goal}`;
-  if (!r.below) return { height, below: '', warn: false };
-  const name = r.below.cause === 'tide' ? '山嵐' : '雲海';
-  const gap = Math.round(r.altitude - r.below.altitude);
-  return { height, below: gap > 0 ? `${name}在下方 ${gap}` : `沒入${name}`, warn: r.below.altitude > 0 && gap < warnGap };
+  return { height, ...belowReadout(r.altitude, r.below, warnGap) };
 }
 
 export class EndlessHud {
@@ -115,7 +122,7 @@ export class EndlessHud {
     const fill = this.fill.clear();
     if (r.below && r.below.altitude > w.from) {
       const y = windowY(r.below.altitude, w, top, bottom);
-      const color = parseHex(r.below.cause === 'tide' ? s.tideColor : s.cloudColor);
+      const color = parseHex({ tide: s.tideColor, clouds: s.cloudColor, miasma: s.miasmaColor }[r.below.cause]);
       fill.rect(h.x - s.fillWidth / 2, y, s.fillWidth, bottom - y).fill({ color, alpha: clamp(s.fillAlpha, 0, 1) });
     }
 

@@ -3,17 +3,20 @@
  * `results`): the climb time, wind seeds, unlocked abilities and this tree's best time
  * this session, with "climb again" (R / Enter) and "new tree" (N). After an endless run: the
  * height reached, each value beside its saved record, and the mist tide switch (T) for the next
- * run. summarizeRun is the pure part that decides what it says.
+ * run. A classic climb that ended early shows how far it got. summarizeRun is the pure part.
  */
 import type { RenderConfig } from '../config';
+import type { DefeatCause } from '../core/GameEvents';
 import { formatTime } from '../rendering/ProgressHud';
 import { compareRun, recordOf, type EndlessRecord } from '../world/EndlessRecords';
 
 export interface RunResult {
   /** Classic: reached the summit (the default). Endless: fell into the clouds. */
   mode?: 'classic' | 'endless';
-  /** Endless: the highest altitude reached. */
+  /** The highest altitude reached (endless, or a classic climb that ended early). */
   altitude?: number;
+  /** Classic: how high the summit is. */
+  summit?: number;
   time: number;
   seeds: number;
   total: number;
@@ -25,8 +28,8 @@ export interface RunResult {
   assisted?: boolean;
   /** Flow combo of the climb: banked total, longest chain (links) and that chain's own score. */
   flow?: { total: number; bestLinks: number; longestScore: number };
-  /** Endless: what the climber fell into (the clouds by default). */
-  cause?: 'clouds' | 'tide';
+  /** What ended the run early; endless: the clouds by default. */
+  cause?: DefeatCause;
   /** Endless: the run's challenge and that board's records before this run (null: none yet). */
   record?: { tide: boolean; previous: EndlessRecord | null };
 }
@@ -37,6 +40,8 @@ export interface ResultsView {
   badges: string[];
 }
 
+const DEFEAT: Record<DefeatCause, string> = { clouds: '墜入雲海', tide: '沒入山嵐', miasma: '沒入瘴氣', hp: '傷重力竭' };
+
 export function summarizeRun(r: RunResult): ResultsView {
   if (r.mode === 'endless') return summarizeEndless(r);
   const rows: [string, string][] = [
@@ -44,6 +49,10 @@ export function summarizeRun(r: RunResult): ResultsView {
     ['風之種子', `${r.seeds} / ${r.total}`],
     ['解鎖能力', r.abilities.length > 0 ? r.abilities.join('、') : '—'],
   ];
+  if (r.cause) {
+    const height = String(Math.round(r.altitude ?? 0));
+    rows.unshift(['最高海拔', r.summit === undefined ? height : `${height} / ${Math.round(r.summit)}`]);
+  }
   if (r.flow) {
     rows.push(['風流分數', String(Math.round(r.flow.total))]);
     rows.push(['最長連段', r.flow.bestLinks > 0 ? `${r.flow.bestLinks} 連（${Math.round(r.flow.longestScore)} 分）` : '—']);
@@ -52,11 +61,11 @@ export function summarizeRun(r: RunResult): ResultsView {
   if (r.assisted) badges.push('除錯輔助');
   else if (r.total > 0 && r.seeds >= r.total) badges.push('全收集');
   if (r.best !== null) {
-    const newBest = !r.assisted && r.time < r.best;
+    const newBest = !r.assisted && !r.cause && r.time < r.best;
     rows.push(['本棵樹最佳', formatTime(newBest ? r.time : r.best)]);
     if (newBest) badges.push('新紀錄');
   }
-  return { title: '抵達樹冠之巔', rows, badges };
+  return { title: r.cause ? DEFEAT[r.cause] : '抵達樹冠之巔', rows, badges };
 }
 
 /** An endless run: no summit and no seed total; how high it got, against the saved records. */
@@ -89,7 +98,7 @@ function summarizeEndless(r: RunResult): ResultsView {
   if (r.assisted) badges.push('除錯輔助');
   else if (r.record && beat.first && run.altitude > 0) badges.push('首次紀錄');
   else if (beat.altitude || beat.chain || beat.flow) badges.push('新紀錄');
-  return { title: r.cause === 'tide' ? '沒入山嵐' : '墜入雲海', rows, badges };
+  return { title: DEFEAT[r.cause ?? 'clouds'], rows, badges };
 }
 
 /** The mist tide switch: what the next endless run will have. */

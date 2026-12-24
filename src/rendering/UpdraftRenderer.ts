@@ -1,5 +1,5 @@
 /**
- * The open gaps' updrafts, made visible: faint dashes rising up each steady column, so a
+ * The open gaps' updrafts, made visible: thin arrows rising up each steady column, so a
  * climber at a launch deck can see where to glide in and ride up. Drawn every frame for the
  * columns in view (render.config.json `updraftView`); updraftWisps is the pure part.
  * (AirflowSight is the unlockable ability around the glider; WindRenderer the debug grid.)
@@ -9,6 +9,7 @@ import type { RenderConfig } from '../config';
 import { parseHex } from '../core/Color';
 import { clamp } from '../core/MathUtils';
 import type { Updraft } from '../physics/WindField';
+import { arrowHead, type ArrowHead } from './AirflowSight';
 import type { ViewRect } from './AmbientParticles';
 
 export interface Wisp {
@@ -64,6 +65,7 @@ export function updraftWisps(u: Updraft, groundY: number, time: number, s: Updra
 export class UpdraftRenderer {
   readonly view = new Graphics({ label: 'gap-updrafts' });
   private readonly wisps: Wisp[] = [];
+  private readonly head: ArrowHead = { lx: 0, ly: 0, rx: 0, ry: 0 };
 
   constructor(private readonly style: UpdraftViewSettings) {}
 
@@ -72,12 +74,19 @@ export class UpdraftRenderer {
     const g = this.view.clear();
     const s = this.style;
     const color = parseHex(s.color);
+    const halo = parseHex(s.haloColor);
+    const h = this.head;
     for (const u of updrafts) {
       const topY = groundY - (u.baseAltitude + u.height);
       const bottomY = groundY - u.baseAltitude;
       if (u.x + u.radius < view.left || u.x - u.radius > view.right || bottomY < view.top || topY > view.bottom) continue;
       for (const w of updraftWisps(u, groundY, time, s, this.wisps)) {
-        g.moveTo(w.x0, w.y0).lineTo(w.x1, w.y1).stroke({ width: s.width, color, alpha: w.alpha, cap: 'round' });
+        // A tail that swells toward an open arrowhead, over a dark edge that keeps it readable in fog.
+        arrowHead(w, s.headLength, s.headAngle, h);
+        const tip = () => g.moveTo(h.lx, h.ly).lineTo(w.x1, w.y1).lineTo(h.rx, h.ry);
+        tip().stroke({ width: s.width * 0.6 + s.haloWidth, color: halo, alpha: w.alpha * clamp(s.haloAlpha, 0, 1), cap: 'round', join: 'round' });
+        g.poly([w.x0, w.y0, w.x1 - s.width / 2, w.y1, w.x1 + s.width / 2, w.y1]).fill({ color, alpha: w.alpha * 0.7 });
+        tip().stroke({ width: s.width * 0.6, color, alpha: w.alpha, cap: 'round', join: 'round' });
       }
     }
   }

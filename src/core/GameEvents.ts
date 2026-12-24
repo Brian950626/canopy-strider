@@ -2,6 +2,7 @@
  * Events sent over the game's EventBus. Gameplay emits them; effects (hitstop, shake,
  * later sound and particles) listen, so neither side imports the other.
  */
+import type { BuffId, HazardKind } from '../config';
 import type { PlayerStateId } from '../entities/player/PlayerStateMachine';
 
 /**
@@ -17,6 +18,9 @@ export type ComboLinkKind = 'swing' | 'thermal' | 'dash' | 'spring' | 'deadwood'
 
 /** Why a chain was lost instead of banked: a lightning stun, or a dead twig snapping under the player. */
 export type ComboDropReason = 'stun' | 'snap';
+
+/** What ends a run early: the clouds or the mist tide (endless), the rising miasma, or no health left. */
+export type DefeatCause = 'clouds' | 'tide' | 'miasma' | 'hp';
 
 export interface GameEvents {
   /** Every player state change. */
@@ -39,8 +43,32 @@ export interface GameEvents {
   'ability:unlock': { ability: string; name: string };
   /** The climb reached the summit. */
   'run:finish': { time: number; seeds: number; total: number };
-  /** Endless mode: the climber fell into the clouds or the mist tide; `altitude` is the best reached. */
-  'run:fall': { time: number; seeds: number; altitude: number; cause: 'clouds' | 'tide' };
+  /** The run ended before a summit; `altitude` is the best reached. */
+  'run:fall': { time: number; seeds: number; altitude: number; cause: DefeatCause };
+
+  /** Strength ran out: off the vine, or the glider folded. */
+  'stamina:slip': { x: number; y: number };
+  /** Hook pressed with no strength to hold it. */
+  'stamina:denied': Record<string, never>;
+  /** Lost `amount` health (`share` of the whole) at (x, y); dir is where it throws the climber. */
+  'player:hurt': { x: number; y: number; dir: -1 | 1; amount: number; share: number; source: HazardKind | 'lightning' };
+  /** The amber shield took a hit. */
+  'shield:break': { x: number; y: number };
+  /** A leech bit on, or was shaken off; `count` still hold on. */
+  'leech:cling': { x: number; y: number; count: number };
+  'leech:shake': { x: number; y: number; count: number };
+  /** A beetle or hornet was knocked away by a dash. */
+  'hazard:swat': { kind: HazardKind; x: number; y: number };
+  /** A rock is about to fall at x; it came down at (x, y), `nearness` 1 beside the climber to 0 far off. */
+  'rock:warn': { x: number; y: number };
+  'rock:impact': { x: number; y: number; nearness: number };
+  /** The lightning charm turned a strike into `energy` wind energy. */
+  'charm:absorb': { x: number; y: number; energy: number };
+  /** A buff was picked up (`index` is its place in buffs.config.json), or its time ran out. */
+  'buff:gain': { id: BuffId; index: number; x: number; y: number };
+  'buff:end': { id: BuffId };
+  /** Entered an air stream. */
+  'stream:enter': { x: number; y: number };
   /** Lightning at strike x hit the player at height y: thrown toward dir, energyLost drained. */
   'lightning:hit': { x: number; y: number; dir: -1 | 1; energyLost: number };
   /** A branch (coverId, top at y) over the player took the strike at x. */

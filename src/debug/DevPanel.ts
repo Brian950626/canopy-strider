@@ -5,7 +5,7 @@
  * object; "Export config JSON" prints the tuned values so they can be pasted back.
  */
 import { Pane, type FolderApi } from 'tweakpane';
-import { CONFIG_FILES, type GameConfig } from '../config';
+import { CONFIG_FILES, type BuffId, type GameConfig } from '../config';
 import { archetypeOf } from '../world/TreeGenerator';
 
 /** Debug-only switches that are not part of the game config. */
@@ -18,7 +18,7 @@ export interface DebugState {
   jumpAltitude: number;
   /** Altitude to teleport the player and camera to (Environment preview). */
   previewAltitude: number;
-  weatherMode: 'auto' | 'clear' | 'mist' | 'storm';
+  weatherMode: 'auto' | 'clear' | 'mist' | 'storm' | 'snow';
 }
 
 /** Read-only numbers the game writes every frame for the monitors. */
@@ -50,6 +50,8 @@ export interface LoopStats {
   flow: string;
   /** Special anchors: springs coiled, twigs cracking or broken, rods charged. */
   specials: string;
+  /** Health, stamina, what works on the climber, difficulty here and the miasma. */
+  survival: string;
   /** Mode, and in endless mode the loaded chunks, the cloud floor and the loaded top. */
   endless: string;
   /** The climber on screen: Aoi's clip and frame, or the drawn figure and what she lacks. */
@@ -105,6 +107,12 @@ export interface DevPanelHooks {
   onEndlessChanged(): void;
   /** The mist tide was switched on or off, for the next endless run. */
   onTideToggled(): void;
+  /** Survival tools: whole again, a hit, a buff. */
+  onHeal(): void;
+  onTestHurt(): void;
+  onGiveBuff(id: BuffId): void;
+  /** Where hazards, buffs or air streams are placed changed: place them again. */
+  onSurvivalPlacement(): void;
   /** Load every picture again and check it. */
   onReloadPictures(): void;
 }
@@ -132,6 +140,8 @@ const BRANCH_RANGES: Record<string, Range> = {
   startAltitude: [0, 3000, 10],
   topMargin: [0, 2000, 10],
   spacing: [40, 1500, 5], // per side
+  helixPitch: [0, 9000, 50], // 0: no long and short turns round the trunk
+  helixDepth: [0, 0.9, 0.01],
   spacingJitter: [0, 0.95, 0.01],
   sideOffset: [0, 1, 0.01], // 0.5: the right side sits half a slot up, so equal sides alternate
   leftSpacingScale: [0.2, 3, 0.01],
@@ -156,6 +166,16 @@ const BRANCH_RANGES: Record<string, Range> = {
 
 /** Archetype terrain: open gaps with their updrafts, crossbars, droops (0 turns one off). */
 const TERRAIN_RANGES: Record<string, Range> = {
+  rootHolds: [0, 4, 1], // hookable aerial roots under each long limb
+  rootHoldBranch: [0, 1250, 10],
+  rootHoldMin: [0, 600, 10],
+  rootHoldMax: [0, 600, 10],
+  ledgeCount: [0, 12, 1],
+  ledgeFrom: [0, 1, 0.01],
+  ledgeTo: [0, 1, 0.01],
+  ledgeReach: [0, 600, 10],
+  crosswind: [0, 500, 5],
+  crosswindWave: [200, 9500, 50],
   gapCount: [0, 6, 1],
   gapHeight: [0, 2000, 10],
   gapFrom: [0, 1, 0.01], // share of the tree's height
@@ -343,6 +363,11 @@ const DASH_FEEL_RANGES: Record<string, Range> = {
   squashDamping: [0, 120, 1],
   seedTrauma: [0, 1, 0.01],
   unlockTrauma: [0, 1, 0.01],
+  hurtTrauma: [0, 1, 0.01],
+  hurtHitstop: [0, 0.2, 0.005],
+  shieldTrauma: [0, 1, 0.01],
+  slipTrauma: [0, 1, 0.01],
+  rockTrauma: [0, 1, 0.01],
   summitTrauma: [0, 1, 0.01],
 };
 
@@ -381,6 +406,21 @@ const ENERGY_BAR_RANGES: Record<string, Range> = {
   pulseSpeed: [0, 20, 0.1],
   pulseAmount: [0, 1, 0.01],
 };
+
+/** Survival, hazards and buffs: what a slider guessed from the value would get wrong. */
+const SURVIVAL_RANGES = {
+  stamina: { max: [10, 400, 5], holdFrom: [0, 100, 1], airDelay: [0, 3, 0.05] },
+  streams: { drain: [0, 2, 0.05], updraftDrain: [0, 2, 0.05], dashRecovery: [1, 10, 0.5] },
+  killPlane: { classicLag: [500, 12000, 50], endlessLagStart: [500, 12000, 50], endlessLagEnd: [500, 12000, 50], endlessFrom: [0, 40000, 100], endlessTo: [0, 90000, 100] },
+  highAltitude: { extraDrain: [0, 3, 0.05] },
+  tier: { fromAltitude: [0, MAX_ALTITUDE, 10], spacing: [0.7, 1.6, 0.01], wind: [0, 4, 0.05], hazards: [0, 5, 0.05], damage: [0, 5, 0.05], drain: [0, 4, 0.05] },
+  endless: { perThousand: [0, 0.5, 0.001], max: [1, 6, 0.01] },
+  species: { leech: [0, 10, 1], beetle: [0, 10, 1], hornet: [0, 10, 1], rockfall: [0, 10, 1] },
+  hazards: { slow: [0.1, 1, 0.01], perThousand: [0, 12, 0.1], shakeTurns: [1, 12, 1], max: [0, 8, 1] },
+  buff: { weight: [0, 10, 1], fromAltitude: [0, MAX_ALTITUDE, 10], range: [1, 3, 0.05], assist: [1, 5, 0.1] },
+} satisfies Record<string, Record<string, Range>>;
+/** Settings that decide where hazards, buffs and streams are; changing one places them again. */
+const PLACEMENT_SECTIONS = new Set(['placement', 'streams']);
 
 /** Special anchors (world.config): placement shares re-mark the anchors; the rest is read live. */
 const SPECIAL_RANGES: Record<string, Range> = {
@@ -544,6 +584,7 @@ const WEATHER_RANGES: Record<string, Record<string, Range>> = {
     hitHitstop: [0, 0.3, 0.005],
     hitTrauma: ALPHA,
   },
+  snow: { fromAltitude: [0, MAX_ALTITUDE, 10], toAltitude: [0, MAX_ALTITUDE, 10], edge: [0, 2000, 10], fallSpeed: [0, 800, 5], drift: [0, 4, 0.05] },
   gustWarning: { lead: [0, 3, 0.05], sensitivity: [0, 0.02, 0.0005], maxTilt: [0, 1.5, 0.01] },
 };
 
@@ -626,7 +667,12 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     boltSegments: [1, 30, 1],
     sheenInset: ALPHA,
     grassPerBranch: [0, 20, 1],
+    snowCount: [0, 800, 1],
+    snowAlpha: ALPHA,
   },
+  streamView: { bodyAlpha: ALPHA, bodyLayers: [0, 6, 1], alpha: ALPHA, murkAlpha: ALPHA, haloAlpha: ALPHA, murkHaloAlpha: ALPHA, spacing: [30, 800, 5], headAngle: [0.1, 1.4, 0.01], lanes: [1, 7, 1], laneSpread: ALPHA },
+  buffView: { plateAlpha: ALPHA, glowAlpha: ALPHA, glyphScale: [0.2, 1.6, 0.01] },
+  hazardView: { rimAlpha: ALPHA, wingAlpha: ALPHA, warnAlpha: ALPHA, warnBand: ALPHA, warnDash: [2, 200, 1], warnGap: [2, 200, 1] },
   muteButton: { alpha: ALPHA, iconScale: [0.1, 1, 0.01], size: [16, 120, 1], radius: [0, 60, 1] },
   treeDecor: {
     canopyBackAlpha: ALPHA,
@@ -684,6 +730,8 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     width: [0.5, 20, 0.5],
     wave: [0, 80, 1],
     edgeFade: [0, 0.5, 0.01],
+    headAngle: [0.1, 1.4, 0.01],
+    haloAlpha: ALPHA,
   },
   airflow: {
     radius: [40, 600, 5], // the streak count grows with (radius / spacing)^2
@@ -821,6 +869,7 @@ export class DevPanel {
     this.buildWind();
     this.buildJuice();
     this.buildDash();
+    this.buildSurvival();
     this.buildClimb();
     this.buildFlow();
     this.buildEndless();
@@ -897,6 +946,7 @@ export class DevPanel {
     f.addBinding(this.stats, 'airflow', { ...ro });
     f.addBinding(this.stats, 'flow', { ...ro, label: 'flow combo' });
     f.addBinding(this.stats, 'specials', { ...ro, label: 'special anchors' });
+    f.addBinding(this.stats, 'survival', { ...ro, label: '生存 survival' });
     f.addBinding(this.stats, 'endless', { ...ro, label: 'mode / chunks' });
   }
 
@@ -1042,6 +1092,41 @@ export class DevPanel {
     bindValues(f.addFolder({ title: 'energy bar', expanded: false }), a.energyBar, ENERGY_BAR_RANGES, noop);
   }
 
+  /** Health, stamina, the miasma, difficulty, hazards, buffs and air streams (three config files). */
+  private buildSurvival(): void {
+    const { survival, hazards, buffs } = this.config;
+    const f = this.pane.addFolder({ title: '生存 Survival · survival / hazards / buffs.config', expanded: false });
+    f.addButton({ title: '補滿血量與力氣 Heal' }).on('click', () => this.hooks.onHeal());
+    f.addButton({ title: '受一次傷 Test hit' }).on('click', () => this.hooks.onTestHurt());
+    for (const [id, buff] of Object.entries(buffs.kinds)) f.addButton({ title: `給予 ${buff.name}` }).on('click', () => this.hooks.onGiveBuff(id as BuffId));
+
+    const ranges: Record<string, Record<string, Range>> = SURVIVAL_RANGES;
+    const place = () => this.hooks.onSurvivalPlacement();
+    const { difficulty, ...sections } = survival;
+    for (const [name, section] of Object.entries(sections)) {
+      bindValues(f.addFolder({ title: name, expanded: false }), section, ranges[name] ?? {}, PLACEMENT_SECTIONS.has(name) ? place : noop, [], true);
+    }
+    // Spacing shapes the tree itself and the hazard factor where they are, so the tree grows again.
+    const grow = (key: string) => {
+      if (key !== 'damage' && key !== 'drain' && key !== 'wind') this.hooks.onWorldChanged();
+    };
+    const d = f.addFolder({ title: 'difficulty 難度', expanded: false });
+    d.addBinding(difficulty, 'blend', { min: 0, max: 3000, step: 10 }).on('change', () => this.hooks.onWorldChanged());
+    for (const tier of difficulty.tiers) bindValues(d.addFolder({ title: `一般 · ${tier.name}`, expanded: false }), tier, SURVIVAL_RANGES.tier, grow);
+    for (const [factor, rise] of Object.entries(difficulty.endless)) bindValues(d.addFolder({ title: `無盡 · ${factor}`, expanded: false }), rise, SURVIVAL_RANGES.endless, () => grow(factor));
+
+    const h = f.addFolder({ title: 'hazards 怪物與危害', expanded: false });
+    const { species, ...kinds } = hazards;
+    for (const [name, section] of Object.entries(kinds)) bindValues(h.addFolder({ title: name, expanded: false }), section, SURVIVAL_RANGES.hazards, PLACEMENT_SECTIONS.has(name) ? place : noop, [], true);
+    for (const [name, weights] of Object.entries(species)) bindValues(h.addFolder({ title: `weights · ${name}`, expanded: false }), weights, SURVIVAL_RANGES.species, place);
+
+    const b = f.addFolder({ title: 'buffs', expanded: false });
+    bindValues(b.addFolder({ title: 'placement', expanded: false }), buffs.placement, {}, place, [], true);
+    for (const buff of Object.values(buffs.kinds)) {
+      bindValues(b.addFolder({ title: buff.name, expanded: false }), buff, SURVIVAL_RANGES.buff, (key) => (key === 'weight' || key === 'fromAltitude' ? place() : key === 'color' ? this.hooks.onVisualsChanged() : undefined), [], true);
+    }
+  }
+
   /** Wind seeds, ability unlocks and the summit goal (abilities.config + world.config). */
   private buildClimb(): void {
     const a = this.config.abilities;
@@ -1104,7 +1189,7 @@ export class DevPanel {
     }
     f.addBinding(this.debug, 'weatherMode', {
       label: 'weather',
-      options: { auto: 'auto', clear: 'clear', mist: 'mist', storm: 'storm' },
+      options: { auto: 'auto', clear: 'clear', mist: 'mist', storm: 'storm', snow: 'snow' },
     }).on('change', (ev) => this.hooks.onWeatherModeChanged(ev.value));
     f.addBinding(this.config.biomes, 'blendHeight', { label: 'blend height', min: 0, max: 2000, step: 10 }).on('change', () => this.hooks.onVisualsChanged());
   }

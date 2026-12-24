@@ -31,7 +31,9 @@ interface Saved {
   tide: boolean | null;
 }
 
-const STORAGE_KEY = 'canopy-strider.endless.v1';
+/** v2: runs with health, stamina and hazards. The older, easier runs' records stay stored under v1, unused but for the tide choice. */
+const STORAGE_KEY = 'canopy-strider.endless.v2';
+const OLD_KEY = 'canopy-strider.endless.v1';
 const BOARDS: readonly EndlessBoard[] = ['calm', 'tide'];
 
 /** A run as a record: whole numbers, as shown, so an equal number never counts as beaten. */
@@ -97,7 +99,7 @@ export class EndlessRecords {
     const stored = this.read();
     return {
       boards: { calm: merge(stored.boards.calm, this.session.boards.calm), tide: merge(stored.boards.tide, this.session.boards.tide) },
-      tide: this.session.tide ?? stored.tide,
+      tide: this.session.tide ?? stored.tide ?? this.read(OLD_KEY).tide,
     };
   }
 
@@ -109,10 +111,10 @@ export class EndlessRecords {
     }
   }
 
-  private read(): Saved {
+  private read(key = STORAGE_KEY): Saved {
     const empty: Saved = { boards: { calm: null, tide: null }, tide: null };
     try {
-      const data: unknown = JSON.parse(this.open()?.getItem(STORAGE_KEY) ?? 'null');
+      const data: unknown = JSON.parse(this.open()?.getItem(key) ?? 'null');
       if (!isObject(data)) return empty;
       if (typeof data.tide === 'boolean') empty.tide = data.tide;
       const { boards } = data;

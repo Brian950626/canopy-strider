@@ -257,7 +257,9 @@ describe.each(ARCHETYPES)('generateTree (%s)', (id) => {
     });
 
     it('lays a crossbar deck at the bottom and top edge of each gap, reaching past both sides of the trunk', () => {
-      const decks = tree.branches.filter((b) => b.kind === 'crossbar');
+      // The ledges at the hollows are short bars of their own.
+      const ledge = (b: (typeof tree.branches)[number]) => t.ledgeCount > 0 && b.length <= 2 * (trunkAt(tree, b.altitude).halfWidth + t.ledgeReach) + 1;
+      const decks = tree.branches.filter((b) => b.kind === 'crossbar' && !ledge(b));
       expect(decks.length).toBeGreaterThanOrEqual(2 * t.gapCount + t.crossbarCount * 0.5);
       for (const g of tree.terrain.gaps) {
         for (const edge of [g.from, g.to]) expect(decks.some((d) => Math.abs(d.altitude - edge) < 1), `deck at ${edge}`).toBe(true);
@@ -369,8 +371,11 @@ describe.each(ARCHETYPES)('generateTree (%s)', (id) => {
           tt.gapCount = 0;
           tt.crossbarCount = 0;
           tt.droopChance = 0;
+          tt.ledgeCount = 0;
+          tt.rootHolds = 0;
         }),
       );
+      expect(flat.anchors.some((a) => a.kind === 'root')).toBe(false);
       expect(flat.terrain.gaps).toEqual([]);
       expect(flat.terrain.updrafts).toEqual([]);
       expect(flat.branches.every((b) => b.kind === 'limb')).toBe(true);

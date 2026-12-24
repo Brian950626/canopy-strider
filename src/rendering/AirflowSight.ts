@@ -54,7 +54,7 @@ export interface ArrowHead {
 }
 
 /** The two barb ends behind a streak's tip, `angle` off the shaft, no longer than the shaft. */
-export function arrowHead(k: Streak, length: number, angle: number, out: ArrowHead = { lx: 0, ly: 0, rx: 0, ry: 0 }): ArrowHead {
+export function arrowHead(k: Pick<Streak, 'x0' | 'y0' | 'x1' | 'y1'>, length: number, angle: number, out: ArrowHead = { lx: 0, ly: 0, rx: 0, ry: 0 }): ArrowHead {
   const sx = k.x1 - k.x0;
   const sy = k.y1 - k.y0;
   const shaft = Math.hypot(sx, sy);

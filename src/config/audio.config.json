@@ -297,5 +297,172 @@
     "attack": 0.012,
     "duration": 0.4,
     "gain": 0.18
+  },
+  "hurt": {
+    "thumpHighStartFreq": 140,
+    "thumpLowStartFreq": 95,
+    "thumpHighEndFreq": 52,
+    "thumpLowEndFreq": 36,
+    "thumpDropDuration": 0.09,
+    "thumpAttack": 0.003,
+    "thumpDuration": 0.16,
+    "thumpMinGain": 0.18,
+    "thumpMaxGain": 0.42,
+    "toneHighStartFreq": 320,
+    "toneLowStartFreq": 200,
+    "toneHighEndFreq": 150,
+    "toneLowEndFreq": 85,
+    "toneDropDuration": 0.22,
+    "modulatorRatio": 1.75,
+    "modulatorIndex": 1.6,
+    "modulatorDecay": 0.12,
+    "toneAttack": 0.005,
+    "toneDuration": 0.28,
+    "toneMinGain": 0.12,
+    "toneMaxGain": 0.3
+  },
+  "shieldBreak": {
+    "crackFrequency": 3800,
+    "crackQ": 2.4,
+    "crackAttack": 0.002,
+    "crackDuration": 0.065,
+    "crackGain": 0.26,
+    "bellDelay": 0.015,
+    "bellFrequency": 880,
+    "modulatorRatio": 2,
+    "modulatorIndex": 2.4,
+    "modulatorDecay": 0.14,
+    "bellAttack": 0.004,
+    "bellDecay": 0.56,
+    "bellGain": 0.25
+  },
+  "slip": {
+    "squeakStartFreq": 2600,
+    "squeakEndFreq": 780,
+    "squeakQ": 6.5,
+    "squeakAttack": 0.012,
+    "squeakDuration": 0.28,
+    "squeakGain": 0.24,
+    "breathDelay": 0.04,
+    "breathStartFreq": 900,
+    "breathEndFreq": 360,
+    "breathQ": 0.9,
+    "breathAttack": 0.06,
+    "breathDuration": 0.36,
+    "breathGain": 0.13
+  },
+  "leechCling": {
+    "squelchStartFreq": 1500,
+    "squelchEndFreq": 260,
+    "squelchQ": 4.5,
+    "squelchAttack": 0.008,
+    "squelchDuration": 0.19,
+    "squelchGain": 0.22,
+    "wobbleStartFreq": 155,
+    "wobbleEndFreq": 105,
+    "wobbleFreq": 28,
+    "wobbleDepth": 24,
+    "wobbleAttack": 0.008,
+    "wobbleDuration": 0.24,
+    "wobbleGain": 0.2
+  },
+  "leechShake": {
+    "startFreq": 190,
+    "endFreq": 560,
+    "sweepDuration": 0.085,
+    "attack": 0.004,
+    "duration": 0.13,
+    "gain": 0.2
+  },
+  "rockWarn": {
+    "tickDelays": [
+      0,
+      0.24,
+      0.4,
+      0.51
+    ],
+    "tickFrequencies": [
+      1450,
+      1750,
+      2100,
+      2500
+    ],
+    "tickDuration": 0.07,
+    "tickAttack": 0.003,
+    "q": 3.5,
+    "gain": 0.22
+  },
+  "rockImpact": {
+    "thumpStartFreq": 115,
+    "thumpEndFreq": 34,
+    "thumpDropDuration": 0.14,
+    "thumpAttack": 0.004,
+    "thumpDuration": 0.28,
+    "thumpGain": 0.44,
+    "debrisStartFreq": 1800,
+    "debrisEndFreq": 320,
+    "debrisQ": 1.1,
+    "debrisAttack": 0.006,
+    "debrisDuration": 0.5,
+    "debrisGain": 0.28
+  },
+  "buff": {
+    "baseFrequency": 523.25,
+    "scaleSemitones": [
+      0,
+      2,
+      4,
+      7,
+      9
+    ],
+    "secondIntervalSemitones": 7,
+    "secondNoteDelay": 0.085,
+    "modulatorRatio": 2.756,
+    "modulatorIndex": 1.9,
+    "modulatorDecay": 0.14,
+    "attack": 0.004,
+    "decay": 0.42,
+    "gain": 0.22
+  },
+  "buffEnd": {
+    "firstFrequency": 587.33,
+    "secondFrequency": 440,
+    "secondNoteDelay": 0.12,
+    "modulatorRatio": 2,
+    "modulatorIndex": 0.6,
+    "modulatorDecay": 0.08,
+    "attack": 0.01,
+    "decay": 0.3,
+    "gain": 0.14
+  },
+  "streamEnter": {
+    "startFrequency": 320,
+    "endFrequency": 1450,
+    "q": 1.4,
+    "attack": 0.16,
+    "duration": 0.55,
+    "gain": 0.16,
+    "minInterval": 0.35
+  },
+  "defeat": {
+    "baseFrequency": 146.83,
+    "chordSemitones": [
+      0,
+      3,
+      7
+    ],
+    "staggerTime": 0.12,
+    "modulatorRatio": 2,
+    "modulatorIndex": 0.9,
+    "modulatorDecay": 0.45,
+    "attack": 0.04,
+    "decay": 2,
+    "gain": 0.16,
+    "swellStartFreq": 780,
+    "swellEndFreq": 200,
+    "swellQ": 1,
+    "swellAttack": 0.45,
+    "swellDuration": 2.2,
+    "swellGain": 0.13
   }
 }

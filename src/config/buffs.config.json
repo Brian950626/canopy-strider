@@ -1,0 +1,10 @@
+{
+  "placement": { "spacing": 1100, "minAltitude": 500, "summitClearance": 300, "hover": 74, "pickupRadius": 24 },
+  "kinds": {
+    "amberShield": { "name": "琥珀樹脂盾", "hint": "擋下一次傷害", "color": "#f0a63c", "time": 30, "weight": 3, "fromAltitude": 0 },
+    "dewFlask": { "name": "晨露回氣瓶", "hint": "補滿力氣，短時間不耗力", "color": "#7fd8f0", "time": 5, "weight": 4, "fromAltitude": 0, "energy": 60, "heal": 25 },
+    "longHook": { "name": "磁吸長鉤", "hint": "鉤得更遠、更好瞄", "color": "#9ad86f", "time": 16, "weight": 3, "fromAltitude": 0, "range": 1.35, "assist": 1.8 },
+    "featherLift": { "name": "輕羽升空", "hint": "滑翔時往上飄", "color": "#f4f0ff", "time": 12, "weight": 3, "fromAltitude": 1200, "lift": 190 },
+    "lightningCharm": { "name": "靜電避雷針", "hint": "雷擊變成風能", "color": "#b9a5ff", "time": 35, "weight": 4, "fromAltitude": 4600, "energy": 100 }
+  }
+}

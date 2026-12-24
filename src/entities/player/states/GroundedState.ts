@@ -7,7 +7,7 @@
 import { GROUND_ID } from '../../../physics/CollisionSystem';
 import type { PlayerContext } from '../PlayerContext';
 import type { PlayerState } from '../PlayerStateMachine';
-import { feetY, groundControl, moveX, setFeetY, tryHook, airDashAllowance } from '../PlayerMotion';
+import { feetY, groundControl, moveX, paceOf, setFeetY, tryHook, airDashAllowance } from '../PlayerMotion';
 
 export const GroundedState: PlayerState<PlayerContext> = {
   id: 'grounded',
@@ -24,7 +24,7 @@ export const GroundedState: PlayerState<PlayerContext> = {
 
   update(ctx, dt) {
     const { body, input, world } = ctx;
-    const p = ctx.settings.player;
+    const p = paceOf(ctx);
     // The dash is an air move: a press on the ground is dropped, not carried into the next jump.
     input.consumeBuffered('dash');
     const axis = input.axisX();

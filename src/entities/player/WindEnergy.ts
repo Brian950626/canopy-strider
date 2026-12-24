@@ -88,6 +88,11 @@ export class WindEnergy {
     return before - this.amount;
   }
 
+  /** Take `seconds` off the dash cooldown (an air stream). */
+  hasten(seconds: number): void {
+    this.cooldownLeft = Math.max(this.cooldownLeft - Math.max(seconds, 0), 0);
+  }
+
   /**
    * No recharge at all (landing refill, ground and thermal regeneration, thermal bonus) for
    * `seconds`, so lost energy is not won straight back by landing. The cooldown still runs.

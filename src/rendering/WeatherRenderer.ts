@@ -1,6 +1,6 @@
 /**
  * Draws the WeatherSystem's state, all procedural:
- * - screen space: mist/fog veil (biome fog + mountain mist), slanted rain, lightning flash;
+ * - screen space: mist/fog veil (biome fog + mountain mist), slanted rain, snow drifting with the wind, lightning flash;
  * - world space: grass tufts on branch tops leaning with the gust warning, glints of water
  *   running down the trunk in the storm, crackling static sparks where lightning is about to strike, and
  *   the bolt itself.
@@ -51,7 +51,11 @@ export class WeatherRenderer {
   readonly worldView = new Container({ label: 'weather-world' });
   private readonly fog = new Graphics({ label: 'fog' });
   private readonly rain = new Graphics({ label: 'rain' });
+  private readonly snow = new Graphics({ label: 'snow' });
   private readonly flash = new Graphics({ label: 'flash' });
+  /** How far the wind has carried the flakes, px. */
+  private drift = 0;
+  private lastTime = 0;
   private readonly grass = new Graphics({ label: 'grass' });
   private readonly sheen = new Graphics({ label: 'wet-sheen' });
   private readonly bolt = new Graphics({ label: 'static-and-bolt' });
@@ -61,7 +65,7 @@ export class WeatherRenderer {
     private readonly style: RenderConfig['weatherView'],
     private readonly weatherStyle: WeatherConfig,
   ) {
-    this.screenView.addChild(this.fog, this.rain, this.flash);
+    this.screenView.addChild(this.fog, this.rain, this.snow, this.flash);
     this.worldView.addChild(this.sheen, this.grass, this.bolt);
   }
 
@@ -95,6 +99,22 @@ export class WeatherRenderer {
       r.moveTo(x, y).lineTo(x - w.storm.rainSlant * s.rainLength, y - s.rainLength);
     }
     if (drops > 0) r.stroke({ width: s.rainWidth, color: colors.rain, alpha: s.rainAlpha * weather.storm });
+
+    // Snow: flakes of three sizes, near ones faster, all carried along by the wind here.
+    const f = this.snow.clear();
+    const dt = clamp(time - this.lastTime, 0, 0.1);
+    this.lastTime = time;
+    const flakes = Math.round(s.snowCount * weather.snow);
+    if (flakes > 0) {
+      this.drift += wind.sample((view.left + view.right) / 2, (view.top + view.bottom) / 2, time).x * w.snow.drift * dt;
+      for (let i = 0; i < flakes; i++) {
+        const near = 0.5 + 0.25 * (i % 3);
+        const x = (((hash(i) * screenW + this.drift * near + Math.sin(time * 0.9 + i) * 14) % screenW) + screenW) % screenW;
+        const y = (hash(i + 0.5) * screenH + time * w.snow.fallSpeed * near) % screenH;
+        f.circle(x, y, s.snowSize * near);
+      }
+      f.fill({ color: parseHex(w.colors.snow), alpha: s.snowAlpha });
+    }
 
     // Lightning: static sparks during the warning, then a flash and a bolt.
     const lightning = weather.lightning;

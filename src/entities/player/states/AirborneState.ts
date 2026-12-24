@@ -7,7 +7,7 @@
  */
 import type { PlayerContext } from '../PlayerContext';
 import type { PlayerState } from '../PlayerStateMachine';
-import { airControl, feetOf, landFrom, moveX, tryDash, tryHook } from '../PlayerMotion';
+import { airControl, feetOf, landFrom, moveX, paceOf, tryDash, tryHook } from '../PlayerMotion';
 
 /** Absorbs float error when counting fixed steps of deploy charge. */
 const DEPLOY_EPSILON = 1e-9;
@@ -22,7 +22,7 @@ export const AirborneState: PlayerState<PlayerContext> = {
 
   update(ctx, dt) {
     const { body, input } = ctx;
-    const p = ctx.settings.player;
+    const p = paceOf(ctx);
 
     // Read before ticking down, so coyoteTime is the full window (even if shorter than a step).
     const coyote = ctx.coyoteTimer > 0;
@@ -54,7 +54,7 @@ export const AirborneState: PlayerState<PlayerContext> = {
     // It may open while still rising after letting go of the vine, so the launch speed is
     // turned into height. The delay keeps a jump pressed just before landing a buffered jump.
     let deploy = false;
-    if (input.isDown('jump') && !ctx.canCutJump) {
+    if (input.isDown('jump') && !ctx.canCutJump && !ctx.stamina?.exhausted) {
       ctx.glideCharge += dt;
       deploy = ctx.glideCharge >= ctx.settings.glide.deployDelay - DEPLOY_EPSILON;
     } else {

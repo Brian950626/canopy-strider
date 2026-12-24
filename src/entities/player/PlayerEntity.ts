@@ -17,12 +17,13 @@ import { GROUND_ID, type CollisionSystem } from '../../physics/CollisionSystem';
 import { VerletRope } from '../../physics/VerletRope';
 import { CALM_WIND, type WindSampler } from '../../physics/WindField';
 import { pickAnchor, type AnchorPoint } from './Grapple';
-import type { PlayerBody, PlayerContext, PlayerSettings } from './PlayerContext';
+import { plainMods, type PlayerBody, type PlayerContext, type PlayerMods, type PlayerSettings } from './PlayerContext';
 import { airDashAllowance, emit, feetY, setFeetY } from './PlayerMotion';
 import { PlayerStateMachine, type PlayerStateId } from './PlayerStateMachine';
 import { AirborneState } from './states/AirborneState';
 import { DashingState } from './states/DashingState';
 import { GlidingState } from './states/GlidingState';
+import { Stamina, type StaminaUse } from './Stamina';
 import { WindEnergy } from './WindEnergy';
 import { GroundedState } from './states/GroundedState';
 import { SwingingState } from './states/SwingingState';
@@ -86,6 +87,8 @@ export class PlayerEntity {
       glideCharge: 0,
       events: options.events ?? null,
       energy: new WindEnergy(settings.energy),
+      stamina: settings.stamina ? new Stamina(settings.stamina) : null,
+      mods: plainMods(),
       dashDir: { x: 1, y: 0 },
       dashTimer: 0,
       airDashesLeft: settings.dash.airDashes,
@@ -138,6 +141,16 @@ export class PlayerEntity {
     return this.ctx.energy;
   }
 
+  /** Strength to hold on; null when the settings have none. */
+  get stamina(): Stamina | null {
+    return this.ctx.stamina;
+  }
+
+  /** What the world does to the climber (see PlayerMods); write to it before a step. */
+  get mods(): PlayerMods {
+    return this.ctx.mods;
+  }
+
   get time(): number {
     return this.ctx.time;
   }
@@ -177,6 +190,8 @@ export class PlayerEntity {
     ctx.dropThroughTimer = 0;
     ctx.glideCharge = 0;
     ctx.energy.reset();
+    ctx.stamina?.reset();
+    Object.assign(ctx.mods, plainMods());
     ctx.airDashesLeft = airDashAllowance(ctx);
     ctx.dashTimer = 0;
     ctx.landing = null;
@@ -258,15 +273,16 @@ export class PlayerEntity {
     ctx.aimTarget = ctx.anchor || ctx.stunTimer > 0
       ? null
       : pickAnchor(ctx.anchors, body.pos, ctx.aim, {
-          maxRange: settings.grapple.maxRange,
+          maxRange: settings.grapple.maxRange * ctx.mods.grappleRange,
           minRange: settings.swing.minLength,
-          aimAssistRadius: settings.grapple.aimAssistRadius,
+          aimAssistRadius: settings.grapple.aimAssistRadius * ctx.mods.aimAssist,
         });
 
     this.fsm.update(dt);
     ctx.time += dt;
     if (ctx.stunTimer > 0) ctx.stunTimer = ctx.stunTimer - dt <= STUN_EPSILON ? 0 : ctx.stunTimer - dt;
     this.updateEnergy(dt);
+    this.updateStamina(dt);
 
     if (ctx.anchor) {
       ctx.aimTarget = null; // nothing to aim at while hooked
@@ -293,8 +309,25 @@ export class PlayerEntity {
       if (added > 0) emit(ctx, 'energy:refill', { amount: added, source: 'land' });
     }
     const lift = ctx.wind.thermalLift(body.pos.x, body.pos.y, ctx.time);
+    if (ctx.mods.dashRecovery > 1) energy.hasten(dt * (ctx.mods.dashRecovery - 1));
     const bonus = energy.tick(dt, { grounded: this.state === 'grounded', thermalLift: lift });
     if (bonus > 0) emit(ctx, 'energy:refill', { amount: bonus, source: 'thermal' });
+  }
+
+  /** Holding on costs strength; out of it, the hands slip off the vine or the glider folds. */
+  private updateStamina(dt: number): void {
+    const { stamina, mods, body, input } = this.ctx;
+    if (!stamina) return;
+    const use: StaminaUse = mods.resting
+      ? 'rest'
+      : this.state === 'grounded' || body.supportId === GROUND_ID
+        ? 'ground'
+        : this.state === 'swinging'
+          ? input.axisY() < 0 ? 'reel' : 'swing'
+          : this.state === 'gliding' ? 'glide' : 'air';
+    if (!stamina.tick(dt, use, mods.drain)) return;
+    emit(this.ctx, 'stamina:slip', { x: body.pos.x, y: body.pos.y });
+    if (this.state !== 'airborne') this.fsm.set('airborne'); // leaving the state drops the vine
   }
 
   private publish(from: PlayerStateId, to: PlayerStateId): void {

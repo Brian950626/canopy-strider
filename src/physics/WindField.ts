@@ -51,6 +51,10 @@ export interface WindLayout {
   minAltitude?: number;
   /** Trunk centre x at an altitude; thermals are placed around it. */
   trunkX(altitude: number): number;
+  /** Times the gusts at an altitude (Difficulty); 1 when left out. */
+  gustAt?(altitude: number): number;
+  /** Steady wind across at an altitude, px/s (a wind hollow's); none when left out. */
+  breezeAt?(altitude: number): number;
   /** Fixed columns added after the seeded ones (TreeData.terrain.updrafts). */
   updrafts?: readonly Updraft[];
 }
@@ -84,6 +88,8 @@ export class WindField implements WindSampler {
   private columns: Thermal[] = [];
   private groundY = 0;
   private noise: PerlinNoise;
+  private gustAt: WindLayout['gustAt'];
+  private breezeAt: WindLayout['breezeAt'];
 
   constructor(
     private readonly settings: WindConfig,
@@ -104,6 +110,8 @@ export class WindField implements WindSampler {
     const rng = new SeededRandom(seed);
     this.noise = new PerlinNoise(seed ^ NOISE_SALT);
     this.groundY = layout.groundY;
+    this.gustAt = layout.gustAt;
+    this.breezeAt = layout.breezeAt;
     this.columns = [];
     const spacing = Math.max(w.thermalSpacing, MIN_SPACING);
     for (let i = 0; w.thermalStartAltitude + i * spacing < layout.topAltitude; i++) {
@@ -136,8 +144,9 @@ export class WindField implements WindSampler {
     const w = this.settings;
     const gx = x * w.gustScale + time * w.gustSpeed;
     const gy = y * w.gustScale;
-    out.x = w.baseX + w.gustStrength * this.noise.noise2(gx, gy);
-    out.y = w.gustStrength * w.gustVertical * this.noise.noise2(gx + GUST_LANE, gy + GUST_LANE);
+    const gust = w.gustStrength * Math.max(this.gustAt?.(this.groundY - y) ?? 1, 0);
+    out.x = w.baseX + (this.breezeAt?.(this.groundY - y) ?? 0) + gust * this.noise.noise2(gx, gy);
+    out.y = gust * w.gustVertical * this.noise.noise2(gx + GUST_LANE, gy + GUST_LANE);
 
     const { updraft, swirlEnvelope } = this.thermalsAt(x, y, time);
     out.y -= updraft;

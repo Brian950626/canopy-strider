@@ -59,8 +59,8 @@ export class MistTide {
 
 /** What an endless climber falls into, and the altitude under which the run ends. */
 export interface FallSurface {
-  /** Which of the two ends the run first. */
-  cause: 'clouds' | 'tide';
+  /** What ends the run first; miasma: see KillPlane. */
+  cause: 'clouds' | 'tide' | 'miasma';
   /** The higher surface of the two. */
   altitude: number;
   killAltitude: number;

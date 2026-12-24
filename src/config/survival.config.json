@@ -1,0 +1,67 @@
+{
+  "health": {
+    "max": 100,
+    "invulnerable": 1.1,
+    "restHeal": 3,
+    "restDelay": 3,
+    "seedHeal": 6
+  },
+  "stamina": {
+    "max": 100,
+    "swingDrain": 8,
+    "reelDrain": 12,
+    "glideDrain": 8,
+    "dashCost": 9,
+    "airRegen": 10,
+    "airDelay": 0.35,
+    "groundRegen": 45,
+    "restRegen": 70,
+    "holdFrom": 18
+  },
+  "highAltitude": {
+    "from": 2000,
+    "to": 9000,
+    "extraDrain": 0.45
+  },
+  "killPlane": {
+    "classicLag": 2600,
+    "endlessLagStart": 3000,
+    "endlessLagEnd": 1500,
+    "endlessFrom": 3000,
+    "endlessTo": 20000,
+    "startDepth": 300,
+    "riseSpeed": 420,
+    "safeGap": 170,
+    "sinkDepth": 90
+  },
+  "streams": {
+    "spacing": 1150,
+    "minAltitude": 800,
+    "reach": 620,
+    "rise": 380,
+    "sag": 170,
+    "width": 130,
+    "drain": 0,
+    "updraftDrain": 0.25,
+    "updraftFrom": 150,
+    "glideLift": 150,
+    "push": 240,
+    "dashRecovery": 3
+  },
+  "difficulty": {
+    "blend": 500,
+    "tiers": [
+      { "name": "沼澤層", "fromAltitude": 0, "spacing": 1, "wind": 0.7, "hazards": 0.6, "damage": 0.8, "drain": 0.9 },
+      { "name": "琥珀層", "fromAltitude": 2200, "spacing": 1.05, "wind": 1, "hazards": 1, "damage": 1, "drain": 1 },
+      { "name": "霧海層", "fromAltitude": 4430, "spacing": 1.1, "wind": 1.25, "hazards": 1.35, "damage": 1.2, "drain": 1.1 },
+      { "name": "天穹層", "fromAltitude": 6970, "spacing": 1.16, "wind": 1.5, "hazards": 1.7, "damage": 1.4, "drain": 1.2 }
+    ],
+    "endless": {
+      "spacing": { "perThousand": 0.012, "max": 1.22 },
+      "wind": { "perThousand": 0.03, "max": 2 },
+      "hazards": { "perThousand": 0.07, "max": 3 },
+      "damage": { "perThousand": 0.04, "max": 2.2 },
+      "drain": { "perThousand": 0.015, "max": 1.5 }
+    }
+  }
+}

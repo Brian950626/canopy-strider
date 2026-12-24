@@ -6,6 +6,7 @@
  *   scales the player's ground acceleration and braking), and lightning. Every strike is
  *   preceded by `warningTime` of static (sparks crawling on the trunk) so it can be dodged;
  *   strikes are scheduled from a seeded random stream, so a seed always storms the same way.
+ * - Snow in the thin air over the storm: flakes drift with the wind, so they show where it blows.
  * - Gust warning: grass and spores lean toward the wind `lead` seconds ahead, so a gust is
  *   readable before it arrives (`gustTilt`).
  * `mode` forces a weather for testing (DevPanel); 'auto' follows the altitude.
@@ -16,7 +17,7 @@ import { clamp, lerp } from '../core/MathUtils';
 import { SeededRandom } from '../core/SeededRandom';
 import type { WindSampler } from '../physics/WindField';
 
-export type WeatherMode = 'auto' | 'clear' | 'mist' | 'storm';
+export type WeatherMode = 'auto' | 'clear' | 'mist' | 'storm' | 'snow';
 export type LightningPhase = 'idle' | 'warning' | 'flash';
 
 /** Lightning only runs once the storm is at least this strong. */
@@ -30,6 +31,7 @@ export class WeatherSystem {
 
   private mistLevel = 0;
   private stormLevel = 0;
+  private snowLevel = 0;
   private readonly rng: SeededRandom;
   private wait: number;
   private phaseName: LightningPhase = 'idle';
@@ -56,6 +58,16 @@ export class WeatherSystem {
     return this.stormLevel;
   }
 
+  /** Snowfall 0..1. */
+  get snow(): number {
+    return this.snowLevel;
+  }
+
+  /** How hard it is to see, 0..1: whichever weather is thickest. */
+  get murk(): number {
+    return Math.max(this.mistLevel, this.stormLevel, this.snowLevel);
+  }
+
   /** Ground grip: 1 dry, storm.grip in a full storm. */
   get grip(): number {
     return lerp(1, this.settings.storm.grip, this.stormLevel);
@@ -69,9 +81,11 @@ export class WeatherSystem {
   }
 
   update(dt: number, altitude: number, playerX: number): void {
-    const { mist, storm } = this.settings;
+    const { mist, storm, snow } = this.settings;
+    this.snowLevel = this.mode === 'snow' ? 1 : this.mode === 'auto' ? band(altitude, snow.fromAltitude, snow.toAltitude, snow.edge) : 0;
     switch (this.mode) {
       case 'clear':
+      case 'snow':
         this.mistLevel = this.stormLevel = 0;
         break;
       case 'mist':

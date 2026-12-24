@@ -57,6 +57,7 @@ export const DashingState: PlayerState<PlayerContext> = {
     if (Math.abs(dir.x) > FACING_SHARE) body.facing = dir.x > 0 ? 1 : -1;
 
     energy.spendDash(d.cooldown);
+    if (ctx.settings.stamina) ctx.stamina?.spend(ctx.settings.stamina.dashCost * ctx.mods.drain);
     ctx.airDashesLeft = Math.max(ctx.airDashesLeft - 1, 0);
     ctx.dashTimer = Math.max(d.duration, 0);
     body.vel.x = dir.x * d.speed;

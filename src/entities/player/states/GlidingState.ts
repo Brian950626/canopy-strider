@@ -117,6 +117,8 @@ export const GlidingState: PlayerState<PlayerContext> = {
     for (let i = 0; i < n; i++) {
       drift(h / 2);
       ctx.wind.sample(body.pos.x, body.pos.y, ctx.time + (i + 0.5) * h, wind);
+      wind.x += ctx.mods.glideX;
+      wind.y += ctx.mods.glideY;
       kick(h / 2);
       applyAirflow(body.vel, wind, g, h);
       kick(h / 2);

@@ -40,6 +40,9 @@ const FALLBACK_SAMPLE_RATE = 44100;
 const MIN_Q = 1e-4;
 /** Minimum strictly-positive duration and smoothing time constant in seconds. */
 const MIN_DURATION = 0.005;
+/** Upper bound on one-shot durations and delays so huge config values never overflow timestamps. */
+const MAX_DURATION = 10;
+const MAX_DELAY = 10;
 const MIN_SMOOTHING = 0.001;
 const MIN_BUFFER_SECONDS = 0.5;
 /** Maximum attack fraction of total duration so the decay phase always has positive span. */
@@ -49,8 +52,10 @@ const STOP_TAIL_SECONDS = 0.01;
 const MAX_PAN = 1;
 const SEMITONES_PER_OCTAVE = 12;
 const CENTS_PER_SEMITONE = 100;
-/** Hard upper bound on arpeggio note count to guard against extreme DevPanel values. */
+/** Hard upper bound on arpeggio/chord note count to guard against extreme DevPanel values. */
 const MAX_ARPEGGIO_NOTES = 16;
+/** Hard upper bound on multi-tick warning bursts to guard against extreme config arrays. */
+const MAX_TICK_COUNT = 16;
 
 // Paul Kellet's -3 dB/octave pink-noise IIR filter coefficients (fixed DSP math).
 const PK_B0_POLE = 0.99886;
@@ -201,6 +206,8 @@ export class SoundSynthesizer {
   private lastChime = -Infinity;
   /** When the last combo link note started: simultaneous links stay legible. */
   private lastComboLink = -Infinity;
+  /** When the last air-stream swell started: edge jitter should not spam swells. */
+  private lastStreamEnter = -Infinity;
 
   constructor(
     private readonly settings: AudioConfig,
@@ -1065,6 +1072,467 @@ export class SoundSynthesizer {
     osc2.stop(stopAt);
   }
 
+  /** Dull thud plus falling FM tone when losing hit points; louder and lower with `share` (0..1). */
+  playHurt(share: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.hurt;
+    const now = ctx.currentTime;
+    const t = share === Infinity ? 1 : Number.isFinite(share) ? clamp(share, 0, 1) : 0;
+
+    const thumpMin = this.clampGain(s.thumpMinGain);
+    const thumpMax = Math.max(thumpMin, this.clampGain(s.thumpMaxGain));
+    const thumpPeak = this.clampGain(lerp(thumpMin, thumpMax, t));
+    if (thumpPeak > MIN_EXP_GAIN) {
+      const dur = this.safeDuration(s.thumpDuration);
+      const dropDur = this.clampedSpan(s.thumpDropDuration, dur);
+      const startFreq = this.clampFreq(
+        ctx,
+        lerp(
+          this.clampFreq(ctx, s.thumpHighStartFreq),
+          this.clampFreq(ctx, s.thumpLowStartFreq),
+          t,
+        ),
+      );
+      const endFreq = this.clampFreq(
+        ctx,
+        lerp(
+          this.clampFreq(ctx, s.thumpHighEndFreq),
+          this.clampFreq(ctx, s.thumpLowEndFreq),
+          t,
+        ),
+      );
+
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(startFreq, now);
+      osc.frequency.exponentialRampToValueAtTime(endFreq, now + dropDur);
+
+      const thumpGain = ctx.createGain();
+      const stopAt = this.scheduleEnvelope(thumpGain.gain, now, thumpPeak, s.thumpAttack, dur);
+
+      osc.connect(thumpGain);
+      thumpGain.connect(this.masterGain);
+      this.disconnectOnEnded(osc, [osc, thumpGain]);
+      osc.start(now);
+      osc.stop(stopAt);
+    }
+
+    const toneMin = this.clampGain(s.toneMinGain);
+    const toneMax = Math.max(toneMin, this.clampGain(s.toneMaxGain));
+    const tonePeak = this.clampGain(lerp(toneMin, toneMax, t));
+    if (tonePeak > MIN_EXP_GAIN) {
+      const dur = this.safeDuration(s.toneDuration);
+      const dropDur = this.clampedSpan(s.toneDropDuration, dur);
+      const modDur = this.clampedSpan(s.modulatorDecay, dur);
+      const startFreq = this.clampFreq(
+        ctx,
+        lerp(
+          this.clampFreq(ctx, s.toneHighStartFreq),
+          this.clampFreq(ctx, s.toneLowStartFreq),
+          t,
+        ),
+      );
+      const endFreq = this.clampFreq(
+        ctx,
+        lerp(
+          this.clampFreq(ctx, s.toneHighEndFreq),
+          this.clampFreq(ctx, s.toneLowEndFreq),
+          t,
+        ),
+      );
+
+      const carrier = ctx.createOscillator();
+      carrier.type = 'sine';
+      carrier.frequency.setValueAtTime(startFreq, now);
+      carrier.frequency.exponentialRampToValueAtTime(endFreq, now + dropDur);
+
+      const toneGain = ctx.createGain();
+      const toneStop = this.scheduleEnvelope(toneGain.gain, now, tonePeak, s.toneAttack, dur);
+
+      carrier.connect(toneGain);
+      toneGain.connect(this.masterGain);
+      this.disconnectOnEnded(carrier, [carrier, toneGain]);
+
+      const ratio =
+        Number.isFinite(s.modulatorRatio) && s.modulatorRatio > 0 ? s.modulatorRatio : 1;
+      const modFreq = this.clampFreq(ctx, startFreq * ratio);
+      const modIndex = Number.isFinite(s.modulatorIndex) ? Math.max(0, s.modulatorIndex) : 0;
+      const modDepth = Math.min(MAX_FREQUENCY, modIndex * modFreq);
+      if (modDepth > MIN_EXP_GAIN) {
+        const modulator = ctx.createOscillator();
+        modulator.type = 'sine';
+        modulator.frequency.setValueAtTime(modFreq, now);
+
+        const modGain = ctx.createGain();
+        modGain.gain.setValueAtTime(modDepth, now);
+        modGain.gain.exponentialRampToValueAtTime(MIN_EXP_GAIN, now + modDur);
+
+        const modStop = Math.min(toneStop, now + modDur + STOP_TAIL_SECONDS);
+        modulator.connect(modGain);
+        modGain.connect(carrier.frequency);
+        this.disconnectOnEnded(modulator, [modulator, modGain]);
+        modulator.start(now);
+        modulator.stop(modStop);
+      }
+
+      carrier.start(now);
+      carrier.stop(toneStop);
+    }
+  }
+
+  /** Glassy bandpassed crack plus a bright warm bell when an amber resin shield absorbs a hit. */
+  playShieldBreak(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.shieldBreak;
+    const now = ctx.currentTime;
+
+    const crackPeak = this.clampGain(s.crackGain);
+    if (crackPeak > MIN_EXP_GAIN) {
+      const crackDur = this.safeDuration(s.crackDuration);
+      const noise = this.createNoiseSource(ctx, this.noiseBuffer);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(this.clampFreq(ctx, s.crackFrequency), now);
+      filter.Q.setValueAtTime(this.clampQ(s.crackQ), now);
+
+      const crackGain = ctx.createGain();
+      const stopAt = this.scheduleEnvelope(crackGain.gain, now, crackPeak, s.crackAttack, crackDur);
+
+      noise.connect(filter);
+      filter.connect(crackGain);
+      crackGain.connect(this.masterGain);
+      this.disconnectOnEnded(noise, [noise, filter, crackGain]);
+      noise.start(now, this.nextNoiseOffset(this.noiseBuffer));
+      noise.stop(stopAt);
+    }
+
+    const bellStart = now + this.safeDelay(s.bellDelay);
+    this.playFmBell(ctx, this.masterGain, bellStart, s.bellFrequency, {
+      modulatorRatio: s.modulatorRatio,
+      modulatorIndex: s.modulatorIndex,
+      modulatorDecay: s.modulatorDecay,
+      attack: s.bellAttack,
+      decay: s.bellDecay,
+      gain: s.bellGain,
+    });
+  }
+
+  /** Falling vine-friction squeak plus a soft breath when stamina runs out and hands slip. */
+  playSlip(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.slip;
+    const now = ctx.currentTime;
+
+    this.playNoiseSwell(ctx, this.masterGain, this.noiseBuffer, now, {
+      startFrequency: s.squeakStartFreq,
+      endFrequency: s.squeakEndFreq,
+      q: s.squeakQ,
+      attack: s.squeakAttack,
+      duration: s.squeakDuration,
+      gain: s.squeakGain,
+    });
+
+    this.playNoiseSwell(ctx, this.masterGain, this.noiseBuffer, now + this.safeDelay(s.breathDelay), {
+      startFrequency: s.breathStartFreq,
+      endFrequency: s.breathEndFreq,
+      q: s.breathQ,
+      attack: s.breathAttack,
+      duration: s.breathDuration,
+      gain: s.breathGain,
+    });
+  }
+
+  /** Wet low-pass noise squelch plus a wobbling low sine when a moss leech latches on. */
+  playLeechCling(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.leechCling;
+    const now = ctx.currentTime;
+
+    const squelchPeak = this.clampGain(s.squelchGain);
+    if (squelchPeak > MIN_EXP_GAIN) {
+      const dur = this.safeDuration(s.squelchDuration);
+      const noise = this.createNoiseSource(ctx, this.noiseBuffer);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.Q.setValueAtTime(this.clampQ(s.squelchQ), now);
+      filter.frequency.setValueAtTime(this.clampFreq(ctx, s.squelchStartFreq), now);
+      filter.frequency.exponentialRampToValueAtTime(
+        this.clampFreq(ctx, s.squelchEndFreq),
+        now + dur,
+      );
+
+      const squelchGain = ctx.createGain();
+      const stopAt = this.scheduleEnvelope(
+        squelchGain.gain,
+        now,
+        squelchPeak,
+        s.squelchAttack,
+        dur,
+      );
+
+      noise.connect(filter);
+      filter.connect(squelchGain);
+      squelchGain.connect(this.masterGain);
+      this.disconnectOnEnded(noise, [noise, filter, squelchGain]);
+      noise.start(now, this.nextNoiseOffset(this.noiseBuffer));
+      noise.stop(stopAt);
+    }
+
+    const wobblePeak = this.clampGain(s.wobbleGain);
+    if (wobblePeak > MIN_EXP_GAIN) {
+      const dur = this.safeDuration(s.wobbleDuration);
+      const carrier = ctx.createOscillator();
+      carrier.type = 'sine';
+      carrier.frequency.setValueAtTime(this.clampFreq(ctx, s.wobbleStartFreq), now);
+      carrier.frequency.exponentialRampToValueAtTime(
+        this.clampFreq(ctx, s.wobbleEndFreq),
+        now + dur,
+      );
+
+      const wobbleGain = ctx.createGain();
+      const stopAt = this.scheduleEnvelope(wobbleGain.gain, now, wobblePeak, s.wobbleAttack, dur);
+
+      carrier.connect(wobbleGain);
+      wobbleGain.connect(this.masterGain);
+      this.disconnectOnEnded(carrier, [carrier, wobbleGain]);
+
+      const wobbleDepth = Number.isFinite(s.wobbleDepth)
+        ? clamp(s.wobbleDepth, 0, MAX_FREQUENCY)
+        : 0;
+      if (wobbleDepth > MIN_EXP_GAIN) {
+        const lfo = ctx.createOscillator();
+        lfo.type = 'sine';
+        lfo.frequency.setValueAtTime(this.clampFreq(ctx, s.wobbleFreq), now);
+
+        const lfoGain = ctx.createGain();
+        lfoGain.gain.setValueAtTime(wobbleDepth, now);
+        lfoGain.gain.exponentialRampToValueAtTime(MIN_EXP_GAIN, now + dur);
+
+        lfo.connect(lfoGain);
+        lfoGain.connect(carrier.frequency);
+        this.disconnectOnEnded(lfo, [lfo, lfoGain]);
+        lfo.start(now);
+        lfo.stop(stopAt);
+      }
+
+      carrier.start(now);
+      carrier.stop(stopAt);
+    }
+  }
+
+  /** Soft upward sine pop when shaking off a moss leech. */
+  playLeechShake(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.leechShake;
+    const peak = this.clampGain(s.gain);
+    if (peak <= MIN_EXP_GAIN) return;
+
+    const now = ctx.currentTime;
+    const dur = this.safeDuration(s.duration);
+    const sweepDur = this.clampedSpan(s.sweepDuration, dur);
+
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(this.clampFreq(ctx, s.startFreq), now);
+    osc.frequency.exponentialRampToValueAtTime(this.clampFreq(ctx, s.endFreq), now + sweepDur);
+
+    const popGain = ctx.createGain();
+    const stopAt = this.scheduleEnvelope(popGain.gain, now, peak, s.attack, dur);
+
+    osc.connect(popGain);
+    popGain.connect(this.masterGain);
+    this.disconnectOnEnded(osc, [osc, popGain]);
+    osc.start(now);
+    osc.stop(stopAt);
+  }
+
+  /** Accelerating crumbling-pebble noise ticks warning of an imminent rockfall. */
+  playRockWarn(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.rockWarn;
+    const peak = this.clampGain(s.gain);
+    if (peak <= MIN_EXP_GAIN) return;
+
+    const now = ctx.currentTime;
+    const tickCount = Math.min(s.tickDelays.length, s.tickFrequencies.length, MAX_TICK_COUNT);
+    const dur = this.safeDuration(s.tickDuration);
+    const q = this.clampQ(s.q);
+
+    for (let i = 0; i < tickCount; i++) {
+      const startTime = now + this.safeDelay(s.tickDelays[i]);
+      const noise = this.createNoiseSource(ctx, this.noiseBuffer);
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(this.clampFreq(ctx, s.tickFrequencies[i]), startTime);
+      filter.Q.setValueAtTime(q, startTime);
+
+      const tickGain = ctx.createGain();
+      const stopAt = this.scheduleEnvelope(tickGain.gain, startTime, peak, s.tickAttack, dur);
+
+      noise.connect(filter);
+      filter.connect(tickGain);
+      tickGain.connect(this.masterGain);
+      this.disconnectOnEnded(noise, [noise, filter, tickGain]);
+      noise.start(startTime, this.nextNoiseOffset(this.noiseBuffer));
+      noise.stop(stopAt);
+    }
+  }
+
+  /** Deep rock-shatter thump plus debris noise tail scaled by `nearness` (0..1); silent at 0. */
+  playRockImpact(nearness: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const scale = nearness === Infinity ? 1 : Number.isFinite(nearness) ? clamp(nearness, 0, 1) : 0;
+    if (scale <= 0) return;
+
+    const ctx = this.ctx;
+    const s = this.settings.rockImpact;
+    const now = ctx.currentTime;
+
+    const thumpPeak = this.clampGain(this.clampGain(s.thumpGain) * scale);
+    if (thumpPeak > MIN_EXP_GAIN) {
+      const dur = this.safeDuration(s.thumpDuration);
+      const dropDur = this.clampedSpan(s.thumpDropDuration, dur);
+      const osc = ctx.createOscillator();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(this.clampFreq(ctx, s.thumpStartFreq), now);
+      osc.frequency.exponentialRampToValueAtTime(
+        this.clampFreq(ctx, s.thumpEndFreq),
+        now + dropDur,
+      );
+
+      const thumpGain = ctx.createGain();
+      const stopAt = this.scheduleEnvelope(thumpGain.gain, now, thumpPeak, s.thumpAttack, dur);
+
+      osc.connect(thumpGain);
+      thumpGain.connect(this.masterGain);
+      this.disconnectOnEnded(osc, [osc, thumpGain]);
+      osc.start(now);
+      osc.stop(stopAt);
+    }
+
+    const debrisPeak = this.clampGain(this.clampGain(s.debrisGain) * scale);
+    this.playNoiseSwell(ctx, this.masterGain, this.noiseBuffer, now, {
+      startFrequency: s.debrisStartFreq,
+      endFrequency: s.debrisEndFreq,
+      q: s.debrisQ,
+      attack: s.debrisAttack,
+      duration: s.debrisDuration,
+      gain: debrisPeak,
+    });
+  }
+
+  /** Two-note FM bell on power-up pickup; `index` wraps around the configured scale. */
+  playBuff(index: number): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.buff;
+    const now = ctx.currentTime;
+
+    const scale = s.scaleSemitones;
+    let rootSemitones = 0;
+    if (scale.length > 0) {
+      const safeIndex = Number.isFinite(index) ? Math.floor(index) : 0;
+      const wrapped = ((safeIndex % scale.length) + scale.length) % scale.length;
+      rootSemitones = Number.isFinite(scale[wrapped]) ? scale[wrapped] : 0;
+    }
+
+    const rootFreq = transposeFrequency(s.baseFrequency, rootSemitones);
+    const secondFreq = transposeFrequency(rootFreq, s.secondIntervalSemitones);
+    const bellParams = {
+      modulatorRatio: s.modulatorRatio,
+      modulatorIndex: s.modulatorIndex,
+      modulatorDecay: s.modulatorDecay,
+      attack: s.attack,
+      decay: s.decay,
+      gain: s.gain,
+    };
+
+    this.playFmBell(ctx, this.masterGain, now, rootFreq, bellParams);
+    this.playFmBell(ctx, this.masterGain, now + this.safeDelay(s.secondNoteDelay), secondFreq, bellParams);
+  }
+
+  /** Two soft falling notes when a power-up expires. */
+  playBuffEnd(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.buffEnd;
+    const now = ctx.currentTime;
+    const bellParams = {
+      modulatorRatio: s.modulatorRatio,
+      modulatorIndex: s.modulatorIndex,
+      modulatorDecay: s.modulatorDecay,
+      attack: s.attack,
+      decay: s.decay,
+      gain: s.gain,
+    };
+
+    this.playFmBell(ctx, this.masterGain, now, s.firstFrequency, bellParams);
+    this.playFmBell(
+      ctx,
+      this.masterGain,
+      now + this.safeDelay(s.secondNoteDelay),
+      s.secondFrequency,
+      bellParams,
+    );
+  }
+
+  /** Gentle rising airy swell when entering an air stream, throttled by `minInterval`. */
+  playStreamEnter(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.streamEnter;
+    const now = ctx.currentTime;
+    const minInterval = Number.isFinite(s.minInterval) ? Math.max(s.minInterval, 0) : 0;
+    if (now - this.lastStreamEnter < minInterval) return;
+    this.lastStreamEnter = now;
+
+    this.playNoiseSwell(ctx, this.masterGain, this.noiseBuffer, now, {
+      startFrequency: s.startFrequency,
+      endFrequency: s.endFrequency,
+      q: s.q,
+      attack: s.attack,
+      duration: s.duration,
+      gain: s.gain,
+    });
+  }
+
+  /** Low, slow, minor three-note chord with a soft noise swell when the climb ends in defeat. */
+  playDefeat(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.defeat;
+    const now = ctx.currentTime;
+    const stagger = this.safeDelay(s.staggerTime);
+    const noteCount = Math.min(s.chordSemitones.length, MAX_ARPEGGIO_NOTES);
+
+    for (let i = 0; i < noteCount; i++) {
+      const freq = transposeFrequency(s.baseFrequency, s.chordSemitones[i]);
+      this.playFmBell(ctx, this.masterGain, now + i * stagger, freq, {
+        modulatorRatio: s.modulatorRatio,
+        modulatorIndex: s.modulatorIndex,
+        modulatorDecay: s.modulatorDecay,
+        attack: s.attack,
+        decay: s.decay,
+        gain: s.gain,
+      });
+    }
+
+    this.playNoiseSwell(ctx, this.masterGain, this.noiseBuffer, now, {
+      startFrequency: s.swellStartFreq,
+      endFrequency: s.swellEndFreq,
+      q: s.swellQ,
+      attack: s.swellAttack,
+      duration: s.swellDuration,
+      gain: s.swellGain,
+    });
+  }
+
   /** Subscribe to gameplay events; returns a function that unsubscribes all listeners. */
   connect(bus: EventBus<GameEvents>): () => void {
     const offs = [
@@ -1087,6 +1555,21 @@ export class SoundSynthesizer {
       bus.on('combo:link', (e) => this.playComboLink(e.links)),
       bus.on('combo:bank', (e) => this.playComboBank(e.multiplier)),
       bus.on('combo:drop', () => this.playComboDrop()),
+      bus.on('player:hurt', (e) => this.playHurt(e.share)),
+      bus.on('shield:break', () => this.playShieldBreak()),
+      bus.on('stamina:slip', () => this.playSlip()),
+      bus.on('leech:cling', () => this.playLeechCling()),
+      bus.on('leech:shake', () => this.playLeechShake()),
+      bus.on('hazard:swat', () => this.playLeechShake()),
+      bus.on('rock:warn', () => this.playRockWarn()),
+      bus.on('rock:impact', (e) => {
+        if (e.nearness > 0) this.playRockImpact(e.nearness);
+      }),
+      bus.on('charm:absorb', () => this.playRodDischarge()),
+      bus.on('buff:gain', (e) => this.playBuff(e.index)),
+      bus.on('buff:end', () => this.playBuffEnd()),
+      bus.on('stream:enter', () => this.playStreamEnter()),
+      bus.on('run:fall', () => this.playDefeat()),
     ];
     return () => {
       for (const off of offs) off();
@@ -1272,11 +1755,11 @@ export class SoundSynthesizer {
   }
 
   private safeDelay(seconds: number): number {
-    return Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
+    return Number.isFinite(seconds) ? clamp(seconds, 0, MAX_DELAY) : 0;
   }
 
   private safeDuration(seconds: number): number {
-    return Number.isFinite(seconds) ? Math.max(MIN_DURATION, seconds) : MIN_DURATION;
+    return Number.isFinite(seconds) ? clamp(seconds, MIN_DURATION, MAX_DURATION) : MIN_DURATION;
   }
 
   private clampedSpan(seconds: number, maxSeconds: number): number {

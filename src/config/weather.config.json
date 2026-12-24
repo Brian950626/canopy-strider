@@ -31,6 +31,13 @@
     "hitHitstop": 0.08,
     "hitTrauma": 0.5
   },
+  "snow": {
+    "fromAltitude": 8050,
+    "toAltitude": 20000,
+    "edge": 500,
+    "fallSpeed": 130,
+    "drift": 0.9
+  },
   "gustWarning": {
     "lead": 0.8,
     "sensitivity": 0.004,
@@ -41,6 +48,7 @@
     "flash": "#f4f8ff",
     "spark": "#9fd8ff",
     "sheen": "#dfefff",
-    "grass": "#5f8f4e"
+    "grass": "#5f8f4e",
+    "snow": "#f4f9ff"
   }
 }

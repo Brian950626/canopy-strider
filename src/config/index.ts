@@ -14,6 +14,9 @@ import abilitiesJson from './abilities.config.json';
 import weatherJson from './weather.config.json';
 import audioJson from './audio.config.json';
 import assetsJson from './assets.config.json';
+import survivalJson from './survival.config.json';
+import hazardsJson from './hazards.config.json';
+import buffsJson from './buffs.config.json';
 
 export type PhysicsConfig = typeof physicsJson;
 export type LoopConfig = PhysicsConfig['loop'];
@@ -54,6 +57,16 @@ export type WeatherConfig = typeof weatherJson;
 export type AudioSettings = typeof audioJson;
 export type JuiceConfig = RenderConfig['juice'];
 
+export type SurvivalConfig = typeof survivalJson;
+export type StaminaConfig = SurvivalConfig['stamina'];
+export type KillPlaneConfig = SurvivalConfig['killPlane'];
+export type StreamsConfig = SurvivalConfig['streams'];
+export type DifficultyConfig = SurvivalConfig['difficulty'];
+export type HazardsConfig = typeof hazardsJson;
+export type HazardKind = keyof HazardsConfig['species']['banyan'];
+export type BuffsConfig = typeof buffsJson;
+export type BuffId = keyof BuffsConfig['kinds'];
+
 type AssetsJson = typeof assetsJson;
 /** Biomes with picture slots (assets.config.json); the same ids as biomes.config.json. */
 export type BiomeId = keyof AssetsJson['biomes'];
@@ -80,6 +93,9 @@ export interface GameConfig {
   weather: WeatherConfig;
   audio: AudioSettings;
   assets: AssetsConfig;
+  survival: SurvivalConfig;
+  hazards: HazardsConfig;
+  buffs: BuffsConfig;
 }
 
 /** Which JSON file each top-level GameConfig key comes from (used by "Export config JSON"). */
@@ -92,6 +108,9 @@ export const CONFIG_FILES: Record<keyof GameConfig, string> = {
   weather: 'src/config/weather.config.json',
   audio: 'src/config/audio.config.json',
   assets: 'src/config/assets.config.json',
+  survival: 'src/config/survival.config.json',
+  hazards: 'src/config/hazards.config.json',
+  buffs: 'src/config/buffs.config.json',
 };
 
 export function createConfig(): GameConfig {
@@ -104,6 +123,9 @@ export function createConfig(): GameConfig {
     weather: weatherJson,
     audio: audioJson,
     assets: assetsJson,
+    survival: survivalJson,
+    hazards: hazardsJson,
+    buffs: buffsJson,
   });
 }
 

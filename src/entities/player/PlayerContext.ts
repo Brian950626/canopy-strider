@@ -4,7 +4,7 @@
  * PlayerEntity owns one context and hands it to the state machine; the states are
  * stateless objects, so all mutable player data lives here and is easy to inspect.
  */
-import type { DashConfig, EnergyConfig, GlideConfig, PhysicsConfig } from '../../config';
+import type { DashConfig, EnergyConfig, GlideConfig, PhysicsConfig, StaminaConfig } from '../../config';
 import type { EventBus } from '../../core/EventBus';
 import type { GameEvents } from '../../core/GameEvents';
 import type { InputReader } from '../../core/InputManager';
@@ -13,13 +13,38 @@ import type { CollisionSystem } from '../../physics/CollisionSystem';
 import type { VerletRope } from '../../physics/VerletRope';
 import type { WindSampler } from '../../physics/WindField';
 import type { AnchorPoint } from './Grapple';
+import type { Stamina } from './Stamina';
 import type { WindEnergy } from './WindEnergy';
 
 export type PlayerSettings = Pick<PhysicsConfig, 'player' | 'swing' | 'grapple' | 'rope'> & {
   glide: GlideConfig;
   dash: DashConfig;
   energy: EnergyConfig;
+  /** Left out: holding on costs nothing. */
+  stamina?: StaminaConfig;
 };
+
+/** What the world does to the climber right now: air streams, buffs, leeches, thin air. SurvivalSystem writes it before every step. */
+export interface PlayerMods {
+  /** Times the stamina that holding on costs. */
+  drain: number;
+  /** In a tree hollow: stamina comes back even while hanging. */
+  resting: boolean;
+  /** Times the running and air steering speed. */
+  speed: number;
+  /** Wind added for the glider alone, px/s (y down). */
+  glideX: number;
+  glideY: number;
+  /** How fast the dash cooldown runs. */
+  dashRecovery: number;
+  /** Times the grapple's range and its aim assist. */
+  grappleRange: number;
+  aimAssist: number;
+}
+
+export function plainMods(): PlayerMods {
+  return { drain: 1, resting: false, speed: 1, glideX: 0, glideY: 0, dashRecovery: 1, grappleRange: 1, aimAssist: 1 };
+}
 
 export interface PlayerBody {
   /** Centre of the body (also where the vine attaches). */
@@ -67,6 +92,9 @@ export interface PlayerContext {
   /** Optional event bus for gameplay moments (dash, landing, refills). */
   events: EventBus<GameEvents> | null;
   readonly energy: WindEnergy;
+  /** Null without settings.stamina. */
+  readonly stamina: Stamina | null;
+  readonly mods: PlayerMods;
   /** Unit direction of the current dash. */
   readonly dashDir: Vec2;
   /** Seconds left in the current dash. */

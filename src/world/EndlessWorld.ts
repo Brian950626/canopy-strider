@@ -25,7 +25,7 @@ import type { AbilitiesConfig, ArchetypeId, EndlessConfig, SpecialAnchorsConfig,
 import { clamp } from '../core/MathUtils';
 import { placeSeeds, type SeedSpot } from './SeedField';
 import { placeSpecials, type SpecialSpot, type StormBand } from './SpecialAnchors';
-import { archetypeIdOf, crossbarAt, generateTree, trunkAt, type TreeData, type TrunkSample } from './TreeGenerator';
+import { archetypeIdOf, crossbarAt, generateTree, trunkAt, type SpacingAt, type TreeData, type TrunkSample } from './TreeGenerator';
 
 /** Id range of one chunk: far more branches, anchors or seeds than any chunk has. */
 export const CHUNK_ID_STRIDE = 100000;
@@ -113,8 +113,8 @@ export function chunkStormBand(index: number, e: EndlessConfig, storm: StormBand
   return { fromAltitude: storm.fromAltitude + shift, toAltitude: storm.toAltitude + shift };
 }
 
-/** Chunk `index` of the endless tree, joined to `below` (the chunk under it; null for chunk 0). */
-export function generateChunk(world: WorldConfig, index: number, below: TreeData | null): TreeData {
+/** Chunk `index` of the endless tree, joined to `below` (the chunk under it; null for chunk 0). `spacingAt` takes endless altitudes. */
+export function generateChunk(world: WorldConfig, index: number, below: TreeData | null, spacingAt?: SpacingAt): TreeData {
   const e = world.endless;
   const archetype = chunkArchetype(index, world);
   const cycle = endlessCycle(e);
@@ -134,12 +134,11 @@ export function generateChunk(world: WorldConfig, index: number, below: TreeData
     arch.terrain.gapTo = hi;
     if (arch.terrain.gapFrom >= arch.terrain.gapTo) arch.terrain.gapCount = 0;
   }
-  const tree = generateTree({
-    seed: chunkSeed(world.seed, index),
-    groundY: world.groundY,
-    archetype,
-    archetypes: { ...world.archetypes, [archetype]: arch },
-  });
+  const shift = index > 0 ? chunkBase(index, e) - cycle.from : 0;
+  const tree = generateTree(
+    { seed: chunkSeed(world.seed, index), groundY: world.groundY, archetype, archetypes: { ...world.archetypes, [archetype]: arch } },
+    spacingAt && ((altitude) => spacingAt(altitude + shift)),
+  );
   if (index <= 0) return tree;
   const stacked = stackChunk(tree, index, e, seamTop);
   return below ? bridgeSeam(stacked, below, index, e, arch.terrain) : stacked;
@@ -297,6 +296,7 @@ export class EndlessStream {
     private readonly seedConfig: AbilitiesConfig['seeds'],
     private readonly specialConfig: SpecialAnchorsConfig,
     private readonly storm: StormBand,
+    private readonly spacingAt?: SpacingAt,
   ) {
     this.reset();
   }
@@ -354,7 +354,7 @@ export class EndlessStream {
   private load(index: number): void {
     const e = this.worldConfig.endless;
     const below = this.chunks[this.chunks.length - 1]?.tree ?? null;
-    const tree = generateChunk(this.worldConfig, index, below);
+    const tree = generateChunk(this.worldConfig, index, below, this.spacingAt);
     const chunk: Chunk = { index, base: chunkBase(index, e), top: chunkTop(index, e), tree, seeds: [], specials: [] };
     this.plant(chunk);
     this.seedsPlaced += chunk.seeds.length;

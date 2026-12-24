@@ -12,8 +12,8 @@ import { pixiPictures } from './assets/PixiPictures';
 import { biomeAt, createConfig } from './config';
 import { SoundSynthesizer } from './audio/SoundSynthesizer';
 import { EventBus } from './core/EventBus';
-import type { GameEvents } from './core/GameEvents';
-import { lerp, type Vec2 } from './core/MathUtils';
+import type { DefeatCause, GameEvents } from './core/GameEvents';
+import { TAU, lerp, type Vec2 } from './core/MathUtils';
 import { GameLoop } from './core/GameLoop';
 import { InputManager } from './core/InputManager';
 import { DevPanel, type DebugState, type LoopStats } from './debug/DevPanel';
@@ -27,6 +27,9 @@ import { Camera } from './rendering/Camera';
 import { CollectibleRenderer } from './rendering/CollectibleRenderer';
 import { EnergyBar } from './rendering/EnergyBar';
 import { BackdropPass } from './rendering/BackdropPass';
+import { BuffRenderer } from './rendering/BuffRenderer';
+import { HazardRenderer } from './rendering/HazardRenderer';
+import { StreamRenderer } from './rendering/StreamRenderer';
 import { JuicyEffects } from './rendering/JuicyEffects';
 import { ParallaxBackground } from './rendering/ParallaxBackground';
 import { HUD_BANDS, ProgressHud, formatTime, hudBandAltitude } from './rendering/ProgressHud';
@@ -40,7 +43,7 @@ import { HazeRenderer } from './rendering/HazeRenderer';
 import { WindRenderer } from './rendering/WindRenderer';
 import { BiomeManager } from './world/BiomeManager';
 import { RunProgress } from './world/RunProgress';
-import { strikePlayer } from './world/LightningStrike';
+import { resolveStrike, strikePlayer } from './world/LightningStrike';
 import { SeedField, placeSeeds, summitAltitude } from './world/SeedField';
 import { generateTree, nextArchetype, trunkAt, type TreeData } from './world/TreeGenerator';
 import { WeatherSystem } from './world/WeatherSystem';
@@ -53,6 +56,9 @@ import { EndlessBiomes } from './world/EndlessBiomes';
 import { EndlessRecords, RecordChase, recordOf, type EndlessBoard, type EndlessRecord } from './world/EndlessRecords';
 import { gameplaySignature } from './world/FairPlay';
 import { MistTide, fallSurface } from './world/MistTide';
+import { difficultyAt } from './world/Difficulty';
+import { lowestSurface } from './world/KillPlane';
+import { SurvivalSystem, type Stretch, type SurvivalWorld } from './world/SurvivalSystem';
 
 /** Exponential smoothing for the FPS readout only. */
 const FPS_SMOOTHING = 0.1;
@@ -67,6 +73,10 @@ const WORLD_SEED_RANGE = 100000;
 const GO_SUMMIT_MARGIN = 10;
 /** DevPanel preview in endless mode: stream updates allowed to load the chunks at the altitude. */
 const PREVIEW_STREAM_STEPS = 64;
+/** DevPanel 'Test hit': as hard as a rock. */
+const TEST_HIT = 22;
+/** Wind strength and breeze change slowly with height: one answer for this many px. */
+const WIND_CACHE_STEP = 8;
 /** Endless mode: the camera may look this far below the cloud floor. */
 const CLOUD_VIEW_MARGIN = 600;
 /** Any of these pressed starts the climb clock. */
@@ -127,11 +137,22 @@ async function bootstrap(): Promise<void> {
   // The mist tide behind the clouds: it shows as soon as it rises over them, without a jump.
   const cloudSea = new CloudSeaRenderer(config.render.cloudSea);
   const mistTide = new CloudSeaRenderer(config.render.mistTide);
-  world.addChild(parallax.cloudView, treeStack.view, updraftView.view, weatherView.worldView, windRenderer.view, parallax.particleView, mistTide.view, cloudSea.view, playerRenderer.view);
+  const miasma = new CloudSeaRenderer(config.render.miasma);
+  const streamView = new StreamRenderer(config.render.streamView);
+  const buffView = new BuffRenderer(config.render.buffView, config.buffs.kinds);
+  const hazardView = new HazardRenderer(config.render.hazardView, config.hazards);
+  world.addChild(parallax.cloudView, treeStack.view, updraftView.view, streamView.view, weatherView.worldView, windRenderer.view, parallax.particleView, buffView.view, hazardView.view, miasma.view, mistTide.view, cloudSea.view, playerRenderer.view);
+  // World space again, but over the mist and rain: warnings and the arrows of the air streams.
+  const overlay = new Container({ label: 'overlay' });
+  overlay.addChild(streamView.overView, hazardView.overView);
+  app.stage.addChild(overlay);
 
-  const newStream = () => new EndlessStream(config.world, config.abilities.seeds, config.world.specialAnchors, config.weather.storm);
+  /** How hard the climb is at an altitude: classic by tiers, endless ever harder. */
+  const difficulty = (altitude: number) => difficultyAt(altitude, mode, config.survival.difficulty);
+  const spacingAt = (altitude: number) => difficulty(altitude).spacing;
+  const newStream = () => new EndlessStream(config.world, config.abilities.seeds, config.world.specialAnchors, config.weather.storm, spacingAt);
   let stream: EndlessStream | null = mode === 'endless' ? newStream() : null;
-  let tree: TreeData = stream ? stream.world : generateTree(config.world);
+  let tree: TreeData = stream ? stream.world : generateTree(config.world, spacingAt);
   /** The chunks to draw: endless chunks, or the classic tree as chunk 0. */
   const stackedChunks = () => (stream ? stream.chunks : [{ index: 0, tree }]);
   /** Camera range: the whole classic tree, or the kept chunks and a glimpse of the clouds below. */
@@ -142,7 +163,27 @@ async function bootstrap(): Promise<void> {
     minAltitude: stream ? stream.floor : 0, // endless: nothing kept under the cloud floor
     trunkX: (altitude) => trunkAt(tree, altitude).x,
     updrafts: tree.terrain.updrafts, // the open gaps' steady columns
+    gustAt: (altitude) => windHere(altitude).gust,
+    breezeAt: (altitude) => windHere(altitude).breeze,
   });
+  /** Both are asked for hundreds of times a frame (every blade of grass), so each height is worked out once per frame. */
+  const windCache = new Map<number, { gust: number; breeze: number }>();
+  const windHere = (altitude: number) => {
+    const key = Math.round(altitude / WIND_CACHE_STEP);
+    let here = windCache.get(key);
+    if (!here) windCache.set(key, (here = { gust: difficulty(altitude).wind, breeze: breezeAt(altitude) }));
+    return here;
+  };
+  /** The wind that blows across some species' trunks, one way and then the other up the tree. */
+  const breezeAt = (altitude: number) => {
+    let breeze = 0;
+    for (const { id, weight } of speciesHere(altitude)) {
+      const { crosswind, crosswindWave } = config.world.archetypes[id].terrain;
+      if (crosswind !== 0) breeze += weight * crosswind * Math.sin((TAU * altitude) / Math.max(crosswindWave, 1));
+    }
+    return breeze;
+  };
+  const speciesHere = (altitude: number) => (stream ? speciesAt(altitude, config.world) : [{ id: tree.archetype, weight: 1 }]);
   const windSeed = () => config.world.seed ^ WIND_SEED_SALT;
   const wind = new WindField(config.physics.wind, windSeed(), windLayout());
   const collision = new CollisionSystem(tree, config.world.ground);
@@ -156,9 +197,18 @@ async function bootstrap(): Promise<void> {
   juice.connect(events);
   // Nested config objects are shared, so DevPanel edits reach the player live.
   const { glide, dash, energy } = config.abilities;
-  const player = new PlayerEntity({ ...config.physics, glide, dash, energy }, collision, tree.anchors, {
+  const player = new PlayerEntity({ ...config.physics, glide, dash, energy, stamina: config.survival.stamina }, collision, tree.anchors, {
     wind,
     events,
+  });
+  // Health, hazards, air streams, buffs and the rising miasma.
+  const survival = new SurvivalSystem(config, events);
+  const survivalWorld = (): SurvivalWorld => ({
+    mode,
+    tree,
+    thermalLift: wind.thermalLift(player.body.pos.x, player.body.pos.y, player.time),
+    body: config.physics.player,
+    running: run.started,
   });
   const weather = new WeatherSystem(config.weather, config.world.seed ^ WEATHER_SEED_SALT);
   // Special anchors (spring buds, dead twigs, copper blossoms) and the flow combo they feed.
@@ -193,6 +243,12 @@ async function bootstrap(): Promise<void> {
       specials.strikeRod(rod.spot.anchorId);
       return;
     }
+    // A charm or a shield takes a strike that would have hit.
+    const lightningOn = resolveStrike(x, { x: player.body.pos.x, headY: player.feetY - config.physics.player.height, facing: player.body.facing }, collision, storm);
+    if (lightningOn.kind === 'hit' && survival.wardStrike(player)) {
+      boltTarget = { x: player.body.pos.x, y: player.body.pos.y };
+      return;
+    }
     const { outcome, energyLost } = strikePlayer(x, player, config.physics.player.height, collision, storm);
     const { pos } = player.body;
     if (outcome.kind === 'hit') {
@@ -201,6 +257,7 @@ async function bootstrap(): Promise<void> {
       juice.hitstop(storm.hitHitstop);
       juice.addTrauma(storm.hitTrauma);
       events.emit('lightning:hit', { x, y: pos.y, dir: outcome.dir, energyLost });
+      survival.hurt(config.hazards.lightning.damage, 'lightning', outcome.dir, player, { mode, tree });
     } else if (outcome.kind === 'sheltered') {
       boltTarget = { x: pos.x, y: outcome.coverY };
       events.emit('lightning:shelter', { x, y: outcome.coverY, coverId: outcome.coverId });
@@ -261,8 +318,15 @@ async function bootstrap(): Promise<void> {
   const saveRun = () => {
     if (stream && run.started && !run.assisted) records.save(board(), recordOf(run.bestAltitude, combo));
   };
-  /** Endless: the clouds or the tide under the climber, whichever is higher. */
-  const pitBelow = () => (stream ? fallSurface(stream.hasSwamp ? null : stream.floor, config.world.endless.floorDepth, tide) : null);
+  /** What ends the run below: the miasma, or in endless mode the clouds or the tide, whichever is higher. */
+  const pitBelow = () => lowestSurface(stream ? fallSurface(stream.hasSwamp ? null : stream.floor, config.world.endless.floorDepth, tide) : null, survival.plane);
+  /** Hazards, buffs and air streams for the tree in play; `fresh` places all of them again. */
+  const plantSurvival = (fresh: boolean) => {
+    const stretches: Stretch[] = stream
+      ? stream.chunks.map((c) => ({ index: c.index, tree: c.tree, species: c.tree.archetype, from: c.base, to: c.top, seed: c.tree.seed }))
+      : [{ index: 0, tree, species: tree.archetype, from: 0, to: summit, seed: config.world.seed }];
+    survival.sync(stretches, mode, weatherAltitude, fresh);
+  };
   const placeClimb = () => {
     if (stream) {
       // Endless: no summit; the stream places each chunk's seeds and special anchors.
@@ -282,6 +346,7 @@ async function bootstrap(): Promise<void> {
       seedField = new SeedField(placeSeeds(tree, config.abilities.seeds, summit, config.world.seed, config.world.ground.halfWidth), config.abilities.seeds);
     }
     placeSpecialAnchors();
+    plantSurvival(true);
     refreshBands();
   };
   /** Mark this tree's special anchors; their plain dots give way to SpecialAnchorRenderer. */
@@ -306,6 +371,7 @@ async function bootstrap(): Promise<void> {
     wind.rebuild(windSeed(), windLayout()); // same seed: the gusts carry on unchanged
     treeStack.sync(stream.chunks, paletteAt, config.world.ground);
     seedField.setSpots(stream.seeds);
+    plantSurvival(false);
     specials.sync(stream.specials, tree.anchors);
     treeStack.setHiddenAnchors(new Set(specials.spots.map((s) => s.spot.anchorId)));
     player.setAnchors(specials.hookable);
@@ -338,6 +404,7 @@ async function bootstrap(): Promise<void> {
     specials.reset(); // twigs whole, springs coiled, rods empty
     specialView.reset();
     player.setAnchors(specials.hookable);
+    survival.reset();
     tide.reset(stream !== null && tideConfig.enabled);
     previousRecord = stream ? records.best(board()) : null;
     chase.start(previousRecord);
@@ -350,6 +417,7 @@ async function bootstrap(): Promise<void> {
       const unlocked = run.addSeeds(1);
       // Endless has no seed total: 0, so no all-seeds chime.
       events.emit('seed:collect', { id: spot.id, x: spot.x, y: spot.y, count: run.seeds, total: stream ? 0 : seedField.spots.length });
+      survival.health.heal(config.survival.health.seedHeal);
       for (const id of unlocked) events.emit('ability:unlock', { ability: id, name: config.abilities.unlocks[id].name });
     }
     if (spots.length > 0) applyAbilities();
@@ -378,6 +446,21 @@ async function bootstrap(): Promise<void> {
   });
   events.on('combo:bank', () => juice.addTrauma(feel.comboBankTrauma));
   events.on('combo:drop', () => juice.addTrauma(feel.comboDropTrauma));
+  events.on('player:hurt', () => {
+    specials.forgetHook(); // knocked off the vine: no fling or escape from it
+    juice.hitstop(feel.hurtHitstop);
+    juice.addTrauma(feel.hurtTrauma);
+  });
+  events.on('shield:break', () => juice.addTrauma(feel.shieldTrauma));
+  events.on('stamina:slip', () => {
+    specials.forgetHook(); // the hands slipped: no fling or escape from it either
+    juice.addTrauma(feel.slipTrauma);
+  });
+  events.on('rock:impact', (e) => juice.addTrauma(feel.rockTrauma * e.nearness));
+  events.on('buff:gain', (e) => {
+    collectibles.burst(e.x, e.y);
+    juice.addTrauma(feel.seedTrauma);
+  });
   events.on('ability:unlock', (e) => {
     hud.announce(`解鎖能力：${e.name}`);
     juice.addTrauma(config.abilities.feel.unlockTrauma);
@@ -400,18 +483,20 @@ async function bootstrap(): Promise<void> {
   });
   events.on('run:fall', (e) => {
     juice.addTrauma(config.abilities.feel.summitTrauma);
+    const endless = stream !== null;
     const result: RunResult = {
-      mode: 'endless',
+      mode: endless ? 'endless' : 'classic',
       cause: e.cause,
       altitude: e.altitude,
+      summit: endless ? undefined : summit,
       time: e.time,
       seeds: e.seeds,
-      total: 0,
+      total: endless ? 0 : seedField.spots.length,
       abilities: run.unlocked().map((id) => config.abilities.unlocks[id].name),
-      best: null,
+      best: endless ? null : (bestTimes.get(treeKey()) ?? null),
       assisted: run.assisted,
       flow: { total: combo.total, bestLinks: combo.bestLinks, longestScore: combo.longestScore },
-      record: { tide: tide.active, previous: previousRecord },
+      record: endless ? { tide: tide.active, previous: previousRecord } : undefined,
     };
     results.show(result, tideConfig.enabled);
     saveRun();
@@ -422,13 +507,21 @@ async function bootstrap(): Promise<void> {
   const forgetFlight = () => {
     combo.discard();
     specials.forgetHook();
+    survival.forget();
     playerRenderer.reset();
     drawnRod = null;
+  };
+  /** The run ends without a summit. */
+  const defeat = (cause: DefeatCause) => {
+    if (!run.end()) return;
+    combo.discard(); // the chain in flight is lost with the fall
+    events.emit('run:fall', { time: run.time, seeds: run.seeds, altitude: run.bestAltitude, cause });
   };
   const spawnPlayer = () => {
     const p = config.physics.player;
     forgetFlight();
     player.spawn(p.spawnX, tree.groundY - p.spawnAltitude);
+    survival.plane.reset();
     juice.reset();
     weather.reset();
     camera.setPosition(player.body.pos.x, altitudeOf(player.body.pos.y) + config.world.camera.lookAhead);
@@ -470,6 +563,7 @@ async function bootstrap(): Promise<void> {
     flow: '',
     specials: '',
     endless: '',
+    survival: '',
     figure: '',
     pictures: '',
     pictureList: '',
@@ -486,8 +580,9 @@ async function bootstrap(): Promise<void> {
     stats.anchors = tree.anchors.length;
   };
   const regenerate = () => {
+    windCache.clear();
     stream = mode === 'endless' ? newStream() : null;
-    tree = stream ? stream.world : generateTree(config.world);
+    tree = stream ? stream.world : generateTree(config.world, spacingAt);
     camera.setBounds(worldBounds());
     redraw();
     wind.rebuild(windSeed(), windLayout());
@@ -571,6 +666,8 @@ async function bootstrap(): Promise<void> {
       if (!run.started && ACTIONS.some((action) => input.wasPressed(action) || input.isDown(action))) run.begin();
       if (input.wasPressed('grapple') && !player.stunned) sound.playGrappleFire(); // stunned: no hook
       player.grip = weather.grip; // a wet trunk in the storm is slippery
+      const around = survivalWorld();
+      survival.prepare(player, around);
       player.update(dt, input, aim);
       // Endless: chunks stream in above and out below as the climber moves.
       if (stream && stream.update(altitudeOf(player.feetY))) applyStream();
@@ -582,19 +679,20 @@ async function bootstrap(): Promise<void> {
         events.emit('run:finish', { time: run.time, seeds: run.seeds, total: seedField.spots.length });
       }
       if (!run.assisted && chase.passed(run.bestAltitude)) hud.announce('超越最高海拔紀錄！');
-      // Endless: sinking into the clouds under the lowest kept chunk, or the tide, ends the run.
+      // Sinking into the miasma ends the run; in endless mode so do the clouds under the lowest
+      // kept chunk and the tide.
       tide.update(dt, run.started, run.bestAltitude);
+      if (!run.finished) survival.step(dt, player, { ...around, tree, running: run.started });
+      if (survival.health.dead) defeat('hp'); // before lightning, which has no business with the dead
       const pit = pitBelow();
-      if (pit && altitudeOf(player.feetY) < pit.killAltitude && run.end()) {
-        combo.discard(); // the chain in flight is lost with the fall
-        events.emit('run:fall', { time: run.time, seeds: run.seeds, altitude: run.bestAltitude, cause: pit.cause });
-      }
+      if (pit && altitudeOf(player.feetY) < pit.killAltitude) defeat(pit.cause);
       // After the move, so a hit's hitstop freezes the player right where the bolt ends;
       // a strike on the step that reached the summit is only scenery.
       if (pendingStrike !== null) {
         if (!run.finished) applyStrike(pendingStrike);
         pendingStrike = null;
       }
+      if (survival.health.dead) defeat('hp'); // struck down
       // After lightning, so a knock-off is seen as a stun and not as a let-go; nothing after the
       // summit, whose step already banked the last chain for the results.
       if (!run.finished) {
@@ -624,6 +722,8 @@ async function bootstrap(): Promise<void> {
         app.screen.width / 2 - camX * zoom + shake.x,
         app.screen.height / 2 - (tree.groundY - camAltitude) * zoom + shake.y,
       );
+      overlay.scale.copyFrom(world.scale);
+      overlay.position.copyFrom(world.position);
       playerRenderer.render(player, a, performance.now() / 1000, juice.ghosts, juice.squash);
       const halfW = app.screen.width / 2 / zoom;
       const halfH = app.screen.height / 2 / zoom;
@@ -656,7 +756,7 @@ async function bootstrap(): Promise<void> {
       specialView.view.visible = visible;
     },
     // Endless: the spawn is down in the swamp's chunk, so respawning starts the run over.
-    onRespawn: () => (stream ? newClimb(false) : spawnPlayer()),
+    onRespawn: () => (stream || run.finished ? newClimb(false) : spawnPlayer()),
     onPlayerLookChanged: () => (visualsDirty = true),
     onWindChanged: () => wind.rebuild(windSeed(), windLayout()),
     onShowWindChanged: (visible) => (windRenderer.visible = visible),
@@ -699,6 +799,23 @@ async function bootstrap(): Promise<void> {
     },
     onTideToggled: () => keepTideChoice(),
     onReloadPictures: () => void assets.reload(),
+    onHeal: () => {
+      if (run.finished) return;
+      run.markAssisted();
+      survival.health.reset();
+      player.stamina?.reset();
+    },
+    onTestHurt: () => {
+      if (run.finished) return;
+      run.markAssisted();
+      survival.hurt(TEST_HIT, 'rockfall', player.body.facing === 1 ? -1 : 1, player, { mode, tree });
+    },
+    onGiveBuff: (id) => {
+      if (run.finished) return;
+      run.markAssisted();
+      survival.gain(id, player, player.body.pos.x, player.body.pos.y);
+    },
+    onSurvivalPlacement: () => plantSurvival(true),
     onGoSummit: () => {
       if (stream) return; // endless has no summit
       run.markAssisted();
@@ -710,6 +827,7 @@ async function bootstrap(): Promise<void> {
   });
 
   app.ticker.add((ticker) => {
+    windCache.clear();
     const picturesChanged = picturesInUse() !== drawnPictures;
     drawnPictures = picturesInUse();
     if (worldDirty) {
@@ -721,6 +839,7 @@ async function bootstrap(): Promise<void> {
     else if (picturesChanged) redrawTree();
     if (visualsDirty) {
       applyMuteStyle();
+      buffView.restyle();
       hud.applyStyle();
       comboHud.applyStyle();
       refreshBands();
@@ -754,7 +873,7 @@ async function bootstrap(): Promise<void> {
     const simNow = player.time;
     const simDt = Math.max(0, simNow - lastSimTime);
     lastSimTime = simNow;
-    const species = stream ? speciesAt(renderCamera.altitude, config.world) : [{ id: tree.archetype, weight: 1 }];
+    const species = speciesHere(renderCamera.altitude);
     parallax.render(app.screen.width, app.screen.height, renderCamera.x, renderCamera.altitude, sample, simNow, species);
     haze.render(app.screen.width, app.screen.height, renderCamera.x, renderCamera.altitude, sample, simNow, weather.mist);
     particles.update(simDt, viewRect, sample.atmosphere, weather.gustTilt(wind, renderCamera.x, centreY, player.time));
@@ -768,11 +887,17 @@ async function bootstrap(): Promise<void> {
     specialView.render(specials.spots, config.world.specialAnchors, viewRect, zoom, simNow, simDt);
     cloudSea.render(stream && !stream.hasSwamp ? tree.groundY - stream.floor : null, viewRect, simNow, stream ? paletteAt(stream.floor) : null);
     mistTide.render(tide.active ? tree.groundY - tide.altitude : null, viewRect, simNow);
+    miasma.render(survival.plane.active ? tree.groundY - survival.plane.altitude : null, viewRect, simNow);
+    streamView.render(survival.streams, viewRect, simNow, weather.murk, survival.stream?.stream.id ?? null);
+    buffView.render(survival.buffs.spots, (id) => survival.buffs.isTaken(id), viewRect, simNow);
+    const { lightning } = weather;
+    hazardView.render(survival.hazards.states, viewRect, simNow, lightning.phase === 'warning' && !run.finished ? { x: lightning.x, progress: lightning.progress, halfWidth: Math.max(config.weather.storm.hitRadius, 0) } : null);
     airflow.update(simDt, run.has('airflowSight') && player.state === 'gliding');
     airflow.render(wind, renderPlayer.x, renderPlayer.y, simNow);
+    const altitude = altitudeOf(player.feetY);
     hud.render(
       {
-        altitude: altitudeOf(player.feetY),
+        altitude,
         bestAltitude: run.bestAltitude,
         summit,
         time: run.time,
@@ -790,7 +915,7 @@ async function bootstrap(): Promise<void> {
     if (stream) {
       endlessHud.render(
         {
-          altitude: altitudeOf(player.feetY),
+          altitude,
           bestAltitude: run.bestAltitude,
           record: previousRecord?.altitude ?? null,
           below: pitBelow(),
@@ -820,13 +945,15 @@ async function bootstrap(): Promise<void> {
       ? `×${combo.multiplier.toFixed(2)} ${combo.links}連 ${combo.points}分 剩${Math.round(combo.timeLeft * 100)}% · 總${combo.total}`
       : `— · 總${combo.total} 最長${combo.bestLinks}連`;
     stats.specials = describeSpecials(specials.spots);
+    const hard = difficulty(altitude);
+    stats.survival = `血${Math.ceil(survival.health.value)} 力${Math.ceil(player.stamina?.value ?? 0)} 耗×${player.mods.drain.toFixed(2)} · 難度 距${hard.spacing.toFixed(2)} 風${hard.wind.toFixed(2)} 怪${hard.hazards.toFixed(2)} 傷${hard.damage.toFixed(2)} · 瘴氣 ${Math.round(survival.plane.altitude)} · 危害 ${survival.hazards.states.length} 氣流 ${survival.streams.length}`;
     stats.endless = stream
       ? `無盡 · 樹段 ${stream.chunks.map((c) => c.index).join(',')} · 雲海 ${stream.hasSwamp ? '—' : Math.round(stream.floor)} · 頂 ${Math.round(tree.height)} · 山嵐 ${tide.active ? `${Math.round(tide.altitude)}（${tide.speed.toFixed(1)} px/s）` : '關'}`
       : '經典';
     const speedNow = Math.hypot(player.body.vel.x, player.body.vel.y);
     sound.updateWind(speedNow, weatherAltitude(altitudeOf(player.feetY)), player.state === 'gliding');
     stats.biome = sample.blend > 0 ? `${sample.name} (${Math.round(sample.blend * 100)}%)` : sample.name;
-    stats.weather = `${weather.mode} 霧${weather.mist.toFixed(1)} 雷${weather.storm.toFixed(1)} 抓${weather.grip.toFixed(2)}`;
+    stats.weather = `${weather.mode} 霧${weather.mist.toFixed(1)} 雷${weather.storm.toFixed(1)} 雪${weather.snow.toFixed(1)} 抓${weather.grip.toFixed(2)}`;
 
     if (frameMs > 0) stats.fps = stats.fps === 0 ? 1000 / frameMs : lerp(stats.fps, 1000 / frameMs, FPS_SMOOTHING);
     stats.stepsPerFrame = report.steps;
@@ -848,7 +975,7 @@ async function bootstrap(): Promise<void> {
   });
 
   // Dev-only handle for automated browser checks (Playwright, Antigravity); not in production builds.
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), specials, combo, world: () => ({ tree, collision }), endless: () => ({ mode, stream, switchMode, tide, records, previousRecord }), treeStack, assets, app } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), specials, combo, world: () => ({ tree, collision }), endless: () => ({ mode, stream, switchMode, tide, records, previousRecord }), treeStack, assets, app, regenerate, survival } });
 
   // Preview: stand on the branch closest to an altitude (or on the swamp), camera on it.
   function previewAt(altitude: number): void {
@@ -861,6 +988,8 @@ async function bootstrap(): Promise<void> {
       }
       for (let i = 0; i < PREVIEW_STREAM_STEPS && stream.update(altitude); i++);
       applyStream();
+    } else if (run.finished) {
+      resetClimb(); // a run that is over: look around on a fresh one
     }
     let best: { x: number; feetY: number } = { x: config.physics.player.spawnX, feetY: tree.groundY };
     // With the swamp gone, a branch however far is better than a fall into the clouds.
@@ -875,6 +1004,7 @@ async function bootstrap(): Promise<void> {
     }
     forgetFlight();
     player.spawn(best.x, best.feetY);
+    survival.plane.reset(altitudeOf(best.feetY), mode);
     juice.reset();
     weather.reset();
     camera.setPosition(player.body.pos.x, altitudeOf(player.body.pos.y) + config.world.camera.lookAhead);
