@@ -29,7 +29,8 @@ describe.each(SHAPES)('a clump of %s leaves', (shape) => {
   });
 
   it('is premultiplied: no channel is brighter than its opacity', () => {
-    for (const pixels of [body, rim]) for (let i = 0; i < pixels.length; i += 4) expect(pixels[i]!).toBeLessThanOrEqual(pixels[i + 3]!);
+    // One check for all of them: an `expect` for each of the 160,000 pixels timed out on a busy computer.
+    for (const pixels of [body, rim]) expect(pixels.filter((v, i) => v > pixels[i | 3]!)).toHaveLength(0);
   });
 
   it('comes in different kinds, each made once', () => {
