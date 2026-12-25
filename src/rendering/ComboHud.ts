@@ -7,7 +7,7 @@
  * comboText and ComboFeedback are the pure parts.
  */
 import { Container, Graphics, Text } from 'pixi.js';
-import type { RenderConfig } from '../config';
+import type { RenderConfig, UiConfig } from '../config';
 import { parseHex } from '../core/Color';
 import type { EventBus } from '../core/EventBus';
 import type { GameEvents } from '../core/GameEvents';
@@ -98,7 +98,11 @@ export class ComboHud {
   private readonly note = new Text({ text: '' });
   private readonly feedback: ComboFeedback;
 
-  constructor(private readonly style: ComboHudStyle) {
+  /** `ui`: the page's fonts and text colour, so that the canvas looks no different. */
+  constructor(
+    private readonly style: ComboHudStyle,
+    private readonly ui: UiConfig,
+  ) {
     this.feedback = new ComboFeedback(style);
     for (const t of [this.title, this.detail, this.note]) t.anchor.set(0.5, 0);
     this.applyStyle();
@@ -112,9 +116,11 @@ export class ComboHud {
   /** Re-read fonts and colours (after a DevPanel edit). */
   applyStyle(): void {
     const s = this.style;
-    this.title.style = { fontFamily: s.fontFamily, fontSize: s.fontSize, fill: s.multiplierColor, fontWeight: '700' };
-    this.detail.style = { fontFamily: s.fontFamily, fontSize: s.detailFontSize, fill: s.textColor };
-    this.note.style = { fontFamily: s.fontFamily, fontSize: s.fontSize, fill: s.textColor, fontWeight: '700' };
+    const { numberFont, bodyFont, text, track } = this.ui;
+    const dropShadow = { color: track, alpha: 0.8, blur: 4, distance: 1, angle: Math.PI / 2 };
+    this.title.style = { fontFamily: numberFont, fontSize: s.fontSize, fill: s.multiplierColor, fontWeight: '700', dropShadow };
+    this.detail.style = { fontFamily: bodyFont, fontSize: s.detailFontSize, fill: text, fontWeight: '500', dropShadow };
+    this.note.style = { fontFamily: numberFont, fontSize: s.fontSize, fill: text, fontWeight: '700', dropShadow };
   }
 
   reset(): void {

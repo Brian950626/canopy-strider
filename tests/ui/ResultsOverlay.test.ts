@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { summarizeRun, tideButtonLabel } from '../../src/ui/ResultsOverlay';
+import { resultsPage, summarizeRun, tideButtonLabel } from '../../src/ui/ResultsOverlay';
 
 describe('summarizeRun', () => {
   it('lists time, seeds and unlocked abilities', () => {
@@ -134,6 +134,48 @@ describe('summarizeRun endless records', () => {
     const tide = summarizeRun({ ...run, cause: 'tide', record: { tide: true, previous: null } });
     expect(tide.title).toBe('沒入山嵐');
     expect(tide.rows).toContainEqual(['挑戰', '山嵐潮汐']);
+  });
+});
+
+describe('resultsPage', () => {
+  const flow = { total: 1840, bestLinks: 7, longestScore: 620 };
+  const summit = summarizeRun({ time: 90, seeds: 3, total: 12, abilities: ['二段衝刺'], best: 100, flow });
+  const fallen = summarizeRun({ time: 80, seeds: 3, total: 12, abilities: [], best: null, altitude: 4210.6, summit: 9233, cause: 'hp', flow });
+  const endless = summarizeRun({ mode: 'endless', time: 300, seeds: 14, total: 0, abilities: [], best: null, altitude: 23456.7, flow, record: { tide: true, previous: { altitude: 30000, links: 9, chainScore: 900, flow: 100 } } });
+
+  it('puts three figures up front, the one the run was about first', () => {
+    const labels = (view: typeof summit) => resultsPage(view).figures.map((l) => l.label);
+    expect(labels(summit)).toEqual(['用時', '風之種子', '風流分數']);
+    expect(labels(fallen)).toEqual(['最高海拔', '用時', '風之種子']);
+    expect(labels(endless)).toEqual(['最高海拔', '用時', '風之種子']);
+  });
+
+  it('keeps every other row, once, in the list below', () => {
+    for (const view of [summit, fallen, endless]) {
+      const { figures, lines } = resultsPage(view);
+      expect([...figures, ...lines].map((l) => l.label).sort()).toEqual(view.rows.map(([label]) => label).sort());
+      expect(lines.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('sets the record beside a value apart from the value', () => {
+    expect(resultsPage(endless).figures[0]).toEqual({ label: '最高海拔', value: '23457', note: '紀錄 30000' });
+    expect(resultsPage(endless).lines).toContainEqual({ label: '風流分數', value: '1840', note: '新紀錄（原 100）' });
+    expect(resultsPage(fallen).figures[0]).toEqual({ label: '最高海拔', value: '4211 / 9233', note: '' });
+  });
+
+  it('names what was climbed at the top of the page', () => {
+    expect(summarizeRun({ time: 90, seeds: 3, total: 12, abilities: [], best: null, tree: '古榕' }).place).toBe('古榕');
+    expect(summit.place).toBe('經典模式');
+    expect(endless.place).toBe('無盡模式');
+  });
+
+  it('says by its tone how the run ended', () => {
+    expect(summit.tone).toBe('win');
+    expect(fallen.tone).toBe('loss');
+    expect(endless.tone).toBe('win'); // it fell, but with a new record
+    expect(summarizeRun({ mode: 'endless', time: 1, seeds: 0, total: 0, abilities: [], best: null, altitude: 0 }).tone).toBe('loss');
+    expect(summarizeRun({ mode: 'endless', time: 1, seeds: 0, total: 0, abilities: [], best: null, altitude: 9e5, assisted: true, record: { tide: false, previous: null } }).tone).toBe('loss');
   });
 });
 

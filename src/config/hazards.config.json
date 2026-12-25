@@ -5,9 +5,9 @@
     "spiralFir": { "leech": 1, "beetle": 0, "hornet": 5, "rockfall": 3 },
     "windHollow": { "leech": 1, "beetle": 3, "hornet": 2, "rockfall": 5 }
   },
-  "leech": { "radius": 13, "slow": 0.72, "drain": 9, "clingTime": 7, "shakeTurns": 4, "max": 3, "respawn": 14 },
-  "beetle": { "radius": 17, "speed": 70, "damage": 14, "knockback": 430, "lift": 380, "stun": 0.22, "downTime": 6 },
-  "hornet": { "radius": 15, "speed": 1.5, "rangeX": 150, "rangeY": 70, "damage": 12, "knockback": 400, "lift": 260, "stun": 0.2, "downTime": 6 },
-  "rockfall": { "radius": 24, "trigger": 300, "above": 620, "below": 460, "headroom": 260, "warning": 1.25, "speed": 1050, "damage": 22, "knockback": 260, "lift": 120, "stun": 0.3, "rest": 5 },
-  "lightning": { "damage": 24 }
+  "leech": { "radius": 13, "slow": 0.72, "drain": 11, "clingTime": 7, "shakeTurns": 4, "max": 3, "respawn": 14 },
+  "beetle": { "radius": 17, "speed": 70, "damage": 18, "knockback": 430, "lift": 380, "stun": 0.22, "downTime": 6 },
+  "hornet": { "radius": 15, "speed": 1.5, "rangeX": 150, "rangeY": 70, "damage": 16, "knockback": 400, "lift": 260, "stun": 0.2, "downTime": 6 },
+  "rockfall": { "radius": 24, "trigger": 300, "above": 620, "below": 460, "headroom": 260, "warning": 1.25, "speed": 1050, "damage": 28, "knockback": 260, "lift": 120, "stun": 0.3, "rest": 5 },
+  "lightning": { "damage": 31 }
 }

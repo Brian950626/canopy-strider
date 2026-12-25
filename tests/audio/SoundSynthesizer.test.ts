@@ -558,7 +558,7 @@ describe('special anchor and combo voices', () => {
   it('routes survival events in connect(bus): hurt, slip, hazards, buffs, streams and defeat', () => {
     const synth = new SoundSynthesizer(makeConfig(), () => null);
     const bus = new EventBus<GameEvents>();
-    const names = ['playHurt', 'playShieldBreak', 'playSlip', 'playLeechCling', 'playRockWarn', 'playRockImpact', 'playBuff', 'playBuffEnd', 'playStreamEnter', 'playDefeat'] as const;
+    const names = ['playHurt', 'playShieldBreak', 'playSlip', 'playLeechCling', 'playRockWarn', 'playRockImpact', 'playBuff', 'playBuffEnd', 'playStreamEnter', 'playDefeat', 'playPotion'] as const;
     const spies = names.map((name) => vi.spyOn(synth, name));
     const off = synth.connect(bus);
     const at = { x: 0, y: 0 };
@@ -572,6 +572,7 @@ describe('special anchor and combo voices', () => {
       bus.emit('rock:impact', { ...at, nearness: 0 }); // too far off to hear
       bus.emit('buff:gain', { id: 'longHook', index: 2, ...at });
       bus.emit('buff:end', { id: 'longHook' });
+      bus.emit('potion:drink', { ...at, amount: 35, share: 0.35 });
       bus.emit('stream:enter', at);
       bus.emit('run:fall', { time: 1, seeds: 0, altitude: 0, cause: 'hp' });
     };
@@ -885,6 +886,7 @@ describe('survival, hazard, buff and defeat voices', () => {
     ['playBuffEnd', (s) => s.playBuffEnd()],
     ['playStreamEnter', (s) => s.playStreamEnter()],
     ['playDefeat', (s) => s.playDefeat()],
+    ['playPotion', (s) => s.playPotion()],
   ];
 
   it('does nothing before unlock and while suspended for every survival sound', () => {
@@ -995,6 +997,22 @@ describe('survival, hazard, buff and defeat voices', () => {
     expect(atNaN).toBeCloseTo(atZero, 10);
   });
 
+  it('gulps a potion as often as set, each gulp higher than the last, and never without end', () => {
+    const gulps = (count: number) => {
+      const fake = trackingContext('running');
+      const synth = new SoundSynthesizer(makeConfig((c) => (c.potion.gulpCount = count)), () => fake.ctx);
+      synth.unlock();
+      const before = fake.oscFreqs.length;
+      synth.playPotion();
+      return fake.oscFreqs.slice(before).map((f) => f[0]);
+    };
+    const [none, three] = [gulps(0), gulps(3)];
+    expect(three.length).toBe(none.length + 3);
+    expect(three[1]).toBeGreaterThan(three[0]);
+    expect(three[2]).toBeGreaterThan(three[1]);
+    expect(gulps(1e6).length).toBeLessThan(none.length + 20);
+  });
+
   it('honours minInterval in playStreamEnter', () => {
     const fake = trackingContext('running');
     const config = makeConfig();
@@ -1075,6 +1093,7 @@ describe('survival, hazard, buff and defeat voices', () => {
           synth.playBuffEnd();
           synth.playStreamEnter();
           synth.playDefeat();
+          synth.playPotion();
         }).not.toThrow();
       }
     }

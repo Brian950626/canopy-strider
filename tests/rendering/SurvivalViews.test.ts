@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createConfig } from '../../src/config';
 import { BuffRenderer } from '../../src/rendering/BuffRenderer';
 import { HazardRenderer, warnDashes } from '../../src/rendering/HazardRenderer';
+import { PotionRenderer } from '../../src/rendering/PotionRenderer';
 import { StreamRenderer, ribbonStrips, streamArrows } from '../../src/rendering/StreamRenderer';
 import { placeStreams, streamAt } from '../../src/world/AirStreams';
 import { buffIds } from '../../src/world/Buffs';
@@ -92,6 +93,39 @@ describe('buffs in the world', () => {
     expect(labels()).toHaveLength(0);
     view.render(spots, () => false, VIEW, 1);
     expect(labels()).toHaveLength(spots.length);
+  });
+});
+
+describe('healing potions in the world', () => {
+  const spots = [{ id: 0, x: 0, y: -500 }, { id: 1, x: 300, y: -500 }, { id: 2, x: 0, y: 9000 }];
+  const bottles = (r: PotionRenderer) => (r.view.children as Container[]).filter((c) => c.label === 'potion');
+
+  it('shows every bottle in view until it is drunk, and draws it again after a new style', () => {
+    const r = new PotionRenderer(config.render.potionView);
+    r.render(spots, () => false, VIEW, 1);
+    expect(bottles(r).map((b) => b.x)).toEqual([0, 300]); // the third is out of view
+    r.render(spots, (id) => id === 0, VIEW, 1);
+    expect(bottles(r).map((b) => b.x)).toEqual([300]);
+    r.restyle();
+    expect(bottles(r)).toHaveLength(0);
+    r.render(spots, () => false, VIEW, 1);
+    expect(bottles(r)).toHaveLength(2);
+  });
+
+  it('is another bottle on another tree, though it has the same id', () => {
+    const r = new PotionRenderer(config.render.potionView);
+    r.render(spots, () => false, VIEW, 1);
+    r.render([{ id: 0, x: 77, y: -400 }], () => false, VIEW, 1);
+    expect(bottles(r).map((b) => b.x)).toEqual([77]);
+  });
+
+  it('is as tall as its style says, so that it stands on its branch', () => {
+    const r = new PotionRenderer(config.render.potionView);
+    r.render([spots[0]!], () => false, VIEW, 0);
+    const { minY, maxY } = bottles(r)[0]!.getLocalBounds();
+    expect(maxY - minY).toBeGreaterThan(config.render.potionView.size * 0.8);
+    expect(maxY - minY).toBeLessThan(config.render.potionView.size * 1.1);
+    expect(maxY).toBeLessThan(config.survival.potions.hover); // not into the wood
   });
 });
 

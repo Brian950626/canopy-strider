@@ -97,6 +97,23 @@ describe('WeatherSystem', () => {
     expect(run(weather, 60).strikes).toHaveLength(0);
   });
 
+  it('is only scenery while no run is on: it flashes, but warns and strikes nobody', () => {
+    const [live, scenery] = [make().weather, make().weather];
+    live.mode = scenery.mode = 'storm';
+    const seen: string[] = [];
+    scenery.onWarning = () => seen.push('warning');
+    scenery.onStrike = () => seen.push('strike');
+    let flashes = 0;
+    for (let t = 0; t < 40; t += DT) {
+      live.update(DT, 0, 0);
+      scenery.update(DT, 0, 0, false);
+      expect(scenery.lightning).toEqual(live.lightning); // the same storm to look at
+      if (scenery.lightning.phase === 'flash') flashes++;
+    }
+    expect(flashes).toBeGreaterThan(0);
+    expect(seen).toEqual([]);
+  });
+
   it('strikes at the same times for the same seed', () => {
     const a = make(undefined, 9).weather;
     const b = make(undefined, 9).weather;

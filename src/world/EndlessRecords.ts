@@ -31,9 +31,10 @@ interface Saved {
   tide: boolean | null;
 }
 
-/** v2: runs with health, stamina and hazards. The older, easier runs' records stay stored under v1, unused but for the tide choice. */
-const STORAGE_KEY = 'canopy-strider.endless.v2';
-const OLD_KEY = 'canopy-strider.endless.v1';
+/** A new version whenever the rules change so much that runs no longer compare. v3: harder hazards, and only potions heal. */
+const STORAGE_KEY = 'canopy-strider.endless.v3';
+/** Newest first. Records under easier rules stay stored here, unused but for the tide choice. */
+const OLDER_KEYS = ['canopy-strider.endless.v2', 'canopy-strider.endless.v1'];
 const BOARDS: readonly EndlessBoard[] = ['calm', 'tide'];
 
 /** A run as a record: whole numbers, as shown, so an equal number never counts as beaten. */
@@ -99,8 +100,16 @@ export class EndlessRecords {
     const stored = this.read();
     return {
       boards: { calm: merge(stored.boards.calm, this.session.boards.calm), tide: merge(stored.boards.tide, this.session.boards.tide) },
-      tide: this.session.tide ?? stored.tide ?? this.read(OLD_KEY).tide,
+      tide: this.session.tide ?? stored.tide ?? this.olderTide(),
     };
+  }
+
+  private olderTide(): boolean | null {
+    for (const key of OLDER_KEYS) {
+      const { tide } = this.read(key);
+      if (tide !== null) return tide;
+    }
+    return null;
   }
 
   private store(): void {

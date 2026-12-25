@@ -1,14 +1,17 @@
 /**
- * Results screen shown on reaching the summit (DOM, styled from render.config.json
- * `results`): the climb time, wind seeds, unlocked abilities and this tree's best time
- * this session, with "climb again" (R / Enter) and "new tree" (N). After an endless run: the
- * height reached, each value beside its saved record, and the mist tide switch (T) for the next
- * run. A classic climb that ended early shows how far it got. summarizeRun is the pure part.
+ * Results screen, a page of the explorer's journal (DOM; sizes in render.config.json `results`,
+ * look in theme.ts): on reaching the summit the climb time, wind seeds, unlocked abilities and
+ * this tree's best time this session, with "climb again" (R / Enter) and "new tree" (N). After an
+ * endless run: the height reached, each value beside its saved record, and the mist tide switch
+ * (T) for the next run. A classic climb that ended early shows how far it got. At the summit the
+ * page waits a moment and keeps to the bottom, so that the crown is seen first.
+ * summarizeRun and resultsPage are the pure parts.
  */
 import type { RenderConfig } from '../config';
 import type { DefeatCause } from '../core/GameEvents';
 import { formatTime } from '../rendering/ProgressHud';
 import { compareRun, recordOf, type EndlessRecord } from '../world/EndlessRecords';
+import { typeset } from './Numerals';
 import { keycap, splitKey } from './theme';
 
 export interface RunResult {
@@ -18,6 +21,8 @@ export interface RunResult {
   altitude?: number;
   /** Classic: how high the summit is. */
   summit?: number;
+  /** Classic: the name of the tree that was climbed. */
+  tree?: string;
   time: number;
   seeds: number;
   total: number;
@@ -37,10 +42,16 @@ export interface RunResult {
 
 export interface ResultsView {
   title: string;
+  /** What was climbed. */
+  place: string;
+  /** 'win': the summit, or a record. */
+  tone: 'win' | 'loss';
   rows: [label: string, value: string][];
   badges: string[];
 }
 
+/** The mark of a run that sets no record. */
+const ASSISTED = '除錯輔助';
 const DEFEAT: Record<DefeatCause, string> = { clouds: '墜入雲海', tide: '沒入山嵐', miasma: '沒入瘴氣', hp: '傷重力竭' };
 
 export function summarizeRun(r: RunResult): ResultsView {
@@ -59,14 +70,14 @@ export function summarizeRun(r: RunResult): ResultsView {
     rows.push(['最長連段', r.flow.bestLinks > 0 ? `${r.flow.bestLinks} 連（${Math.round(r.flow.longestScore)} 分）` : '—']);
   }
   const badges: string[] = [];
-  if (r.assisted) badges.push('除錯輔助');
+  if (r.assisted) badges.push(ASSISTED);
   else if (r.total > 0 && r.seeds >= r.total) badges.push('全收集');
   if (r.best !== null) {
     const newBest = !r.assisted && !r.cause && r.time < r.best;
     rows.push(['本棵樹最佳', formatTime(newBest ? r.time : r.best)]);
     if (newBest) badges.push('新紀錄');
   }
-  return { title: r.cause ? DEFEAT[r.cause] : '抵達樹冠之巔', rows, badges };
+  return { title: r.cause ? DEFEAT[r.cause] : '抵達樹冠之巔', place: r.tree ?? '經典模式', tone: r.cause ? 'loss' : 'win', rows, badges };
 }
 
 /** An endless run: no summit and no seed total; how high it got, against the saved records. */
@@ -96,10 +107,30 @@ function summarizeEndless(r: RunResult): ResultsView {
   }
 
   const badges: string[] = [];
-  if (r.assisted) badges.push('除錯輔助');
+  if (r.assisted) badges.push(ASSISTED);
   else if (r.record && beat.first && run.altitude > 0) badges.push('首次紀錄');
   else if (beat.altitude || beat.chain || beat.flow) badges.push('新紀錄');
-  return { title: DEFEAT[r.cause ?? 'clouds'], rows, badges };
+  return { title: DEFEAT[r.cause ?? 'clouds'], place: '無盡模式', tone: badges.includes('新紀錄') ? 'win' : 'loss', rows, badges };
+}
+
+export interface ResultsLine {
+  label: string;
+  value: string;
+  /** The record the value is held against, or ''. */
+  note: string;
+}
+
+/** What a run is about, most telling first. */
+const TELLING = ['最高海拔', '用時', '風之種子', '風流分數'];
+
+/** The rows as they are set on the page: three large figures, and a list of the others. */
+export function resultsPage(view: ResultsView): { figures: ResultsLine[]; lines: ResultsLine[] } {
+  const rows = view.rows.map(([label, text]) => {
+    const [value = '', note = ''] = text.split(' · ');
+    return { label, value, note };
+  });
+  const figures = TELLING.flatMap((label) => rows.filter((r) => r.label === label)).slice(0, 3);
+  return { figures, lines: rows.filter((r) => !figures.includes(r)) };
 }
 
 /** The mist tide switch: what the next endless run will have. */
@@ -108,8 +139,8 @@ export function tideButtonLabel(on: boolean): string {
 }
 
 export class ResultsOverlay {
-  private readonly root = document.createElement('div');
-  private readonly panel = document.createElement('div');
+  private readonly root = element('div', 'cs-results');
+  private readonly page = element('div', 'cs-page');
   /** The mist tide switch, on an endless run's results only. */
   private tideButton: HTMLButtonElement | null = null;
 
@@ -124,18 +155,17 @@ export class ResultsOverlay {
   ) {
     this.root.setAttribute('role', 'dialog');
     this.root.setAttribute('aria-modal', 'true');
-    this.root.setAttribute('aria-label', '結算');
     // Tab goes round the buttons here and never to what is behind.
     this.root.addEventListener('keydown', (e) => {
       if (e.key !== 'Tab') return;
-      const buttons = [...this.panel.querySelectorAll('button')];
+      const buttons = [...this.page.querySelectorAll('button')];
       const at = buttons.indexOf(document.activeElement as HTMLButtonElement);
       buttons[(at + (e.shiftKey ? buttons.length - 1 : 1)) % buttons.length]?.focus();
       e.preventDefault();
     });
     this.root.style.display = 'none';
-    this.root.appendChild(this.panel);
-    document.body.appendChild(this.root);
+    this.root.append(this.page);
+    document.body.append(this.root);
   }
 
   get visible(): boolean {
@@ -158,85 +188,96 @@ export class ResultsOverlay {
   show(result: RunResult, tide = false): void {
     const s = this.style;
     const view = summarizeRun(result);
-    Object.assign(this.root.style, {
-      position: 'fixed', inset: '0', alignItems: 'center', justifyContent: 'center',
-      background: hexAlpha(s.background, s.backdropAlpha), fontFamily: s.fontFamily, zIndex: '10',
-    });
-    Object.assign(this.panel.style, {
-      width: `${s.width}px`, maxWidth: '90vw', padding: '28px 32px', borderRadius: `${s.radius}px`,
-      background: hexAlpha(s.panelColor, 0.94), color: s.textColor, border: '2px solid var(--cs-wood)', boxSizing: 'border-box',
-      boxShadow: 'inset 0 0 0 1px var(--cs-wood-light), 0 18px 48px rgba(0, 0, 0, 0.55)',
-    });
-    this.panel.replaceChildren();
+    const { figures, lines } = resultsPage(view);
+    const endless = result.mode === 'endless';
+    const atSummit = !endless && !result.cause;
+    this.root.classList.toggle('cs-summit', atSummit);
+    this.root.setAttribute('aria-label', `結算：${view.title}`);
+    const sizes: Record<string, string> = {
+      dim: String(atSummit ? s.summitBackdropAlpha : s.backdropAlpha),
+      delay: `${s.summitDelay}s`,
+      'page-width': `${s.width}px`,
+      'page-radius': `${s.radius}px`,
+      'page-title': `${s.titleSize}px`,
+      'page-figure': `${s.figureSize}px`,
+      'page-text': `${s.textSize}px`,
+      'page-label': `${s.labelSize}px`,
+    };
+    for (const [name, value] of Object.entries(sizes)) this.root.style.setProperty(`--cs-${name}`, value);
 
-    const title = document.createElement('h2');
-    title.textContent = view.title;
-    Object.assign(title.style, { margin: '0 0 6px', fontSize: `${s.titleSize}px`, color: s.accent, fontWeight: '600', fontFamily: 'var(--cs-heading)', letterSpacing: '0.06em' });
-    this.panel.appendChild(title);
-
+    const top = element('div', 'cs-eyebrow');
+    top.append(element('span', '', '林間探險誌'), element('span', '', view.place));
+    const head = element('div', 'cs-head');
+    head.append(element('h2', view.tone === 'win' ? 'cs-title' : 'cs-title cs-loss', view.title));
     if (view.badges.length > 0) {
-      const badges = document.createElement('div');
-      badges.textContent = view.badges.join(' · ');
-      Object.assign(badges.style, { color: s.accent, fontSize: `${s.textSize}px`, marginBottom: '10px' });
-      this.panel.appendChild(badges);
+      const stamps = element('div', 'cs-stamps');
+      stamps.append(...view.badges.map((b) => element('span', b === ASSISTED ? 'cs-stamp cs-dull' : 'cs-stamp', b)));
+      head.append(stamps);
     }
 
-    const list = document.createElement('dl');
-    Object.assign(list.style, { display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '8px 18px', margin: '14px 0 22px', fontSize: `${s.textSize}px` });
-    for (const [label, value] of view.rows) {
-      const dt = document.createElement('dt');
-      dt.textContent = label;
-      dt.style.color = s.mutedColor;
-      const dd = document.createElement('dd');
-      dd.textContent = value;
-      dd.className = 'cs-num';
-      dd.style.margin = '0';
-      list.append(dt, dd);
-    }
-    this.panel.appendChild(list);
-
-    const buttons = document.createElement('div');
-    Object.assign(buttons.style, { display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '12px' });
-    const other = result.mode === 'endless' ? '經典模式 (E)' : '無盡模式 (E)';
-    buttons.append(this.button('再爬一次 (R)', true, this.onReplay), this.button('換一棵樹 (N)', false, this.onNewTree), this.button(other, false, this.onSwitchMode));
-    this.panel.appendChild(buttons);
+    const buttons = element('div', 'cs-actions');
+    const first = this.button('再爬一次 (R)', this.onReplay);
+    first.classList.add('cs-main');
+    buttons.append(first, this.button('換一棵樹 (N)', this.onNewTree), this.button(endless ? '經典模式 (E)' : '無盡模式 (E)', this.onSwitchMode));
     this.tideButton = null;
-    if (result.mode === 'endless') {
-      this.tideButton = this.button('', false, this.onToggleTide);
-      Object.assign(this.tideButton.style, { width: '100%', marginTop: '12px' });
+    if (endless) {
+      this.tideButton = this.button('', this.onToggleTide);
+      this.tideButton.classList.add('cs-wide');
       this.setTide(tide);
-      this.panel.appendChild(this.tideButton);
+      buttons.append(this.tideButton);
     }
 
-    // display, not the hidden attribute: an inline display would override [hidden] and
-    // leave an invisible overlay blocking every click.
-    this.root.style.display = 'flex';
-    (buttons.firstElementChild as HTMLButtonElement).focus();
+    this.page.replaceChildren(top, head, readings('cs-figures', figures), readings('cs-lines', lines), buttons);
+    // display, not the hidden attribute: a display in the style sheet would override [hidden]
+    // and leave an invisible overlay blocking every click.
+    this.root.style.display = '';
+    document.body.classList.add('cs-over'); // the key hints are for the climb
+    first.focus({ preventScroll: true });
+    this.page.scrollTop = 0;
   }
 
   hide(): void {
     this.root.style.display = 'none';
+    document.body.classList.remove('cs-over');
   }
 
-  private button(name: string, primary: boolean, onClick: () => void): HTMLButtonElement {
+  private button(name: string, onClick: () => void): HTMLButtonElement {
     const b = document.createElement('button');
     b.type = 'button';
-    b.className = primary ? 'cs-plaque cs-main' : 'cs-plaque';
-    b.style.fontSize = `${this.style.textSize - 1}px`;
+    b.className = 'cs-plaque';
     label(b, name);
     b.addEventListener('click', onClick);
     return b;
   }
 }
 
+function element(tag: string, className: string, text = ''): HTMLElement {
+  const e = document.createElement(tag);
+  e.className = className;
+  e.textContent = text;
+  return e;
+}
+
+/** Labels with their values, and the record beside a value that has one. */
+function readings(className: string, lines: readonly ResultsLine[]): HTMLElement {
+  const list = element('dl', className);
+  for (const line of lines) {
+    const row = document.createElement('div');
+    const value = document.createElement('dd');
+    typeset(value, line.value);
+    row.append(element('dt', '', line.label), value);
+    if (line.note) {
+      const note = element('dd', line.note.startsWith('新紀錄') ? 'cs-note cs-new' : 'cs-note');
+      typeset(note, line.note);
+      row.append(note);
+    }
+    list.append(row);
+  }
+  return list;
+}
+
 /** A button's text, its key as a keycap. */
 function label(button: HTMLButtonElement, name: string): void {
   const { text, key } = splitKey(name);
   button.replaceChildren(text, ...(key ? [keycap(key)] : []));
-}
-
-/** #rrggbb plus alpha as an rgba() string. */
-function hexAlpha(hex: string, alpha: number): string {
-  const n = Number.parseInt(hex.replace('#', ''), 16) || 0;
-  return `rgba(${(n >> 16) & 255}, ${(n >> 8) & 255}, ${n & 255}, ${alpha})`;
 }

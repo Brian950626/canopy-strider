@@ -23,6 +23,7 @@ describe('gameplaySignature', () => {
     expect(after((c) => (c.survival.health.max = 500))).not.toBe(shipped);
     expect(after((c) => (c.hazards.beetle.damage = 0))).not.toBe(shipped);
     expect(after((c) => (c.buffs.kinds.dewFlask.time = 60))).not.toBe(shipped);
+    expect(after((c) => (c.survival.potions.heal = 100))).not.toBe(shipped);
   });
 
   it('is the shipped one again once the change is undone', () => {

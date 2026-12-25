@@ -11,9 +11,10 @@
  *   readable before it arrives (`gustTilt`).
  * `mode` forces a weather for testing (DevPanel); 'auto' follows the altitude.
  * Advanced in simulation steps, so lightning freezes with hitstop.
+ * Behind the results the storm is only scenery: it looks the same, but warns and strikes nobody.
  */
 import type { WeatherConfig } from '../config';
-import { clamp, lerp } from '../core/MathUtils';
+import { clamp, lerp, type Vec2 } from '../core/MathUtils';
 import { SeededRandom } from '../core/SeededRandom';
 import type { WindSampler } from '../physics/WindField';
 
@@ -28,6 +29,8 @@ export class WeatherSystem {
   onWarning: ((x: number) => void) | null = null;
   /** Lightning struck at world x. */
   onStrike: ((x: number) => void) | null = null;
+  /** Where the current bolt ends: the branch that took it or the climber it hit; null: in the open. */
+  boltTarget: Vec2 | null = null;
 
   private mistLevel = 0;
   private stormLevel = 0;
@@ -80,7 +83,8 @@ export class WeatherSystem {
     return { phase: this.phaseName, progress: length > 0 ? clamp(this.phaseTime / length, 0, 1) : 1, x: this.strikeX };
   }
 
-  update(dt: number, altitude: number, playerX: number): void {
+  /** `live`: a run is on. Without one the storm goes on, but onWarning and onStrike stay silent. */
+  update(dt: number, altitude: number, playerX: number, live = true): void {
     const { mist, storm, snow } = this.settings;
     this.snowLevel = this.mode === 'snow' ? 1 : this.mode === 'auto' ? band(altitude, snow.fromAltitude, snow.toAltitude, snow.edge) : 0;
     switch (this.mode) {
@@ -100,7 +104,7 @@ export class WeatherSystem {
         this.mistLevel = band(altitude, mist.fromAltitude, mist.toAltitude, mist.edge);
         this.stormLevel = band(altitude, storm.fromAltitude, storm.toAltitude, storm.edge);
     }
-    this.updateLightning(dt, playerX);
+    this.updateLightning(dt, playerX, live);
   }
 
   /** How far grass leans now (radians, + = toward +x): the wind `lead` seconds ahead. */
@@ -127,7 +131,7 @@ export class WeatherSystem {
     this.wait = this.nextInterval();
   }
 
-  private updateLightning(dt: number, playerX: number): void {
+  private updateLightning(dt: number, playerX: number, live: boolean): void {
     const s = this.settings.storm;
     if (this.stormLevel < s.lightningThreshold) {
       // A strike cut short still costs a full interval, so leaving and re-entering the storm
@@ -143,13 +147,14 @@ export class WeatherSystem {
         this.phaseName = 'warning';
         this.phaseTime = 0;
         this.strikeX = playerX + this.rng.range(-s.strikeSpread, s.strikeSpread);
-        this.onWarning?.(this.strikeX);
+        if (live) this.onWarning?.(this.strikeX);
         return;
       case 'warning':
         if (this.phaseTime < s.warningTime) return;
         this.phaseName = 'flash';
         this.phaseTime = 0;
-        this.onStrike?.(this.strikeX);
+        this.boltTarget = null;
+        if (live) this.onStrike?.(this.strikeX);
         return;
       case 'flash':
         if (this.phaseTime < s.flashTime) return;

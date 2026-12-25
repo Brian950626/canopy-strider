@@ -52,6 +52,15 @@ describe('RunProgress', () => {
     expect(run.seeds).toBe(12);
   });
 
+  it('counts no seed and unlocks nothing once the run is over', () => {
+    const { run, unlocks } = make();
+    run.addSeeds(unlocks.doubleDash.seeds - 1);
+    run.end();
+    expect(run.addSeeds(12)).toEqual([]);
+    expect(run.seeds).toBe(unlocks.doubleDash.seeds - 1);
+    expect(run.unlocked()).toEqual([]);
+  });
+
   it('follows threshold changes live (DevPanel)', () => {
     const { run, unlocks } = make();
     run.addSeeds(2);

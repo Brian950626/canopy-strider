@@ -3,7 +3,7 @@
  * here, stretched over the shape. A soft edge then costs one shape, not a stack of see-through
  * copies that the graphics card would have to paint one after the other.
  */
-import { BufferImageSource, Texture, type Graphics, type GraphicsContext } from 'pixi.js';
+import { BufferImageSource, Matrix, Texture, type Graphics, type GraphicsContext } from 'pixi.js';
 import { clamp } from '../core/MathUtils';
 import { smooth } from './Shading';
 
@@ -40,12 +40,33 @@ export function softShapes(softness: number): SoftShapes {
   return made;
 }
 
+/** Turns a texture round from left to right, inside the shape it fills. */
+export const MIRROR = new Matrix(-1, 0, 0, 1, 1, 0);
+
 let ramp: Texture | null = null;
+const beams = new Map<number, Texture>();
 
 /** Clear at its top, solid at its bottom, for things that thicken downward. White; shared: do not destroy. */
 export function softRamp(): Texture {
   ramp ??= texture(SIZE, (_, y) => smooth(y / (SIZE - 1)));
   return ramp;
+}
+
+/**
+ * A beam of light: brightest at its bottom, thinning out to its top, clear at both sides. Its
+ * bottom end is soft too, over `foot` (0 to 1) of its length. White; shared: do not destroy.
+ */
+export function softBeam(foot: number): Texture {
+  const key = clamp(Math.round(foot * STEPS) || 1, 1, STEPS);
+  let made = beams.get(key);
+  if (!made) {
+    const along = (y: number) => {
+      const up = 1 - (y + 0.5) / SIZE;
+      return smooth(up / (key / STEPS)) * (1 - up) ** 1.4;
+    };
+    beams.set(key, (made = texture(SIZE, (x, y) => smooth(1 - Math.abs((x + 0.5) / (SIZE / 2) - 1)) * along(y))));
+  }
+  return made;
 }
 
 /** Add a soft ellipse to the path; fill it with `softFill`. */

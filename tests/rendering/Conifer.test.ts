@@ -1,7 +1,7 @@
 import { Texture, type Graphics } from 'pixi.js';
 import { describe, expect, it } from 'vitest';
 import { createConfig } from '../../src/config';
-import { conifer, CONIFER_HEIGHT, CONIFER_WIDTHS, needlesOf, shapeFor } from '../../src/rendering/Conifer';
+import { conifer, coniferTips, CONIFER_HEIGHT, CONIFER_WIDTHS, needlesOf, shapeFor } from '../../src/rendering/Conifer';
 import { TreeRenderer } from '../../src/rendering/TreeRenderer';
 import { BiomeManager } from '../../src/world/BiomeManager';
 import { generateTree } from '../../src/world/TreeGenerator';
@@ -65,6 +65,22 @@ describe('one tier of a fir', () => {
     expect(conifer(1, 0.2, 0.5)).toBe(conifer(1, 0.21, 0.51));
     expect(conifer(1, 0.2, 0.5)).not.toBe(conifer(2, 0.2, 0.5));
     expect(conifer(1, 0.2, 0.5)).not.toBe(conifer(1, 0.2, 0.9));
+  });
+
+  it.each(SHAPES)('has a second texture with only the lit ends of its needles (shape %i)', (shape) => {
+    const [body, tips] = [pixels(conifer(shape, 0.2, 0.5)), pixels(coniferTips(shape, 0.2))];
+    expect([tips.width, tips.height]).toEqual([body.width, body.height]);
+    let [lit, all] = [0, 0];
+    for (let y = 0; y < body.height; y += 3) {
+      for (let x = 0; x < body.width; x += 3) {
+        const [needle, tip] = [body.at(x, y).alpha, tips.at(x, y).alpha];
+        expect(tip).toBeLessThanOrEqual(needle + 0.01); // no light where there is no needle
+        [lit, all] = [lit + tip, all + needle];
+      }
+    }
+    expect(lit).toBeGreaterThan(all * 0.03);
+    expect(lit).toBeLessThan(all * 0.35);
+    expect(coniferTips(shape, 0.2)).toBe(coniferTips(shape, 0.21));
   });
 
   it('is chosen by how wide the tier is for its height', () => {

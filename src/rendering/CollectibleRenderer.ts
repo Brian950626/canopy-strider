@@ -2,7 +2,7 @@
  * World-space drawing of the climb's goals (render.config.json `seedView`, `summitBeacon`):
  * - each remaining wind seed: a glowing core that bobs, ringed by two counter-turning wind
  *   swirls; a burst of sparks when collected;
- * - the summit: a pulsing ring over the highest branch under a pillar of sunlight.
+ * - the summit: a pulsing ring over the highest branch under a soft pillar of sunlight.
  * Driven by simulation time, so hitstop and pause freeze it with the rest of the world.
  */
 import { Container, Graphics } from 'pixi.js';
@@ -11,6 +11,7 @@ import { parseHex } from '../core/Color';
 import { clamp } from '../core/MathUtils';
 import { SeededRandom } from '../core/SeededRandom';
 import type { SeedSpot } from '../world/SeedField';
+import { softBeam, softFill } from './SoftShapes';
 
 export interface Spark {
   x: number;
@@ -18,10 +19,13 @@ export interface Spark {
   vx: number;
   vy: number;
   age: number;
+  color: number;
 }
 
 /** Fixed seed for spark directions: bursts look lively, tests stay repeatable. */
 const SPARK_SEED = 0x5a7c;
+/** Share of the summit's beam that fades out again at its foot, so that it does not end in a line. */
+const BEAM_FOOT = 0.08;
 /** The two swirls around a seed turn opposite ways. */
 const SWIRL_DIRECTIONS = [1, -1] as const;
 
@@ -42,14 +46,14 @@ export class CollectibleRenderer {
     this.view.addChild(this.beacon, this.seeds, this.burstLayer);
   }
 
-  /** Sparks flying out from a collected seed. */
-  burst(x: number, y: number): void {
+  /** Sparks flying out from something picked up, in the seeds' colour or its own. */
+  burst(x: number, y: number, color: string = this.style.color): void {
     const s = this.style;
     const n = Math.max(0, Math.round(s.burstCount));
     for (let i = 0; i < n; i++) {
       const a = ((i + this.rng.next() * 0.5) / Math.max(n, 1)) * Math.PI * 2;
       const speed = s.burstSpeed * (0.6 + 0.4 * this.rng.next());
-      this.sparks.push({ x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, age: 0 });
+      this.sparks.push({ x, y, vx: Math.cos(a) * speed, vy: Math.sin(a) * speed, age: 0, color: parseHex(color) });
     }
   }
 
@@ -98,17 +102,14 @@ export class CollectibleRenderer {
     const glow = parseHex(b.color);
     const beam = this.beacon.clear();
     if (summit) {
-      beam.poly([summit.x - b.width * 0.25, summit.y, summit.x + b.width * 0.25, summit.y, summit.x + b.width / 2, summit.y - b.height, summit.x - b.width / 2, summit.y - b.height]).fill({
-        color: glow,
-        alpha: b.alpha,
-      });
+      beam.rect(summit.x - b.width / 2, summit.y - b.height, b.width, b.height).fill(softFill(softBeam(BEAM_FOOT), glow, clamp(b.alpha, 0, 1)));
       beam.circle(summit.x, summit.y, b.ringRadius * pulse).stroke({ width: b.ringWidth, color: glow, alpha: b.ringAlpha });
     }
 
     const sp = this.burstLayer.clear();
     for (const p of this.sparks) {
       const life = clamp(1 - p.age / Math.max(s.burstTime, 1e-3), 0, 1);
-      sp.circle(p.x, p.y, s.burstSize * (0.5 + life)).fill({ color, alpha: life });
+      sp.circle(p.x, p.y, s.burstSize * (0.5 + life)).fill({ color: p.color, alpha: life });
     }
   }
 

@@ -38,6 +38,8 @@ const BEND = 1.4;
 const SEED = 0xf12;
 /** Softness and shade are rounded to steps of one in this many, so that a slider cannot make a texture for every value. */
 const STEPS = 10;
+/** Needles this near the end of a bough catch the light; those under its stalk's height do not. */
+const TIP = 0.42;
 const cache = new Map<string, Texture>();
 
 /** The texture whose proportions are nearest to a tier `ratio` times as wide as it is high. */
@@ -89,7 +91,18 @@ export function conifer(shape: number, softness: number, shade: number): Texture
   return made;
 }
 
-function bake(shape: number, softness: number, shade: number): Texture {
+/** Only the needle tips that catch the light, in white: to lay over the same tier in the colour of the sun. Shared: do not destroy. */
+export function coniferTips(shape: number, softness: number): Texture {
+  const at = clamp(Math.round(shape) || 0, 0, CONIFER_WIDTHS.length - 1);
+  const soft = clamp(Math.round(softness * STEPS) || 0, 0, STEPS);
+  const key = `${at}/${soft}/tips`;
+  let made = cache.get(key);
+  if (!made) cache.set(key, (made = bake(at, soft / STEPS, 0, true)));
+  return made;
+}
+
+/** `tips`: white where a needle's tip catches the light and clear everywhere else, in place of the tier itself. */
+function bake(shape: number, softness: number, shade: number, tips = false): Texture {
   const [width, height] = [CONIFER_WIDTHS[shape]!, CONIFER_HEIGHT];
   const cover = new Float32Array(width * height);
   const light = new Float32Array(width * height); // times its cover, which is how both renderers blend
@@ -98,7 +111,7 @@ function bake(shape: number, softness: number, shade: number): Texture {
   const dab = (i: number, a: number, hollow: number): void => {
     if (!(a > 0)) return;
     cover[i]! += (1 - cover[i]!) * a;
-    light[i] = lerp(light[i]!, 1 - shade * hollow, a);
+    light[i] = lerp(light[i]!, tips ? smooth((TIP - hollow) / TIP) : 1 - shade * hollow, a);
   };
   const [first, lastX, lastY] = [(v: number) => Math.max(Math.floor(v), 0), (v: number) => Math.min(v, width - 1), (v: number) => Math.min(v, height - 1)];
   for (let row = BOUGHS - 1; row >= 0; row--) {
@@ -132,7 +145,7 @@ function bake(shape: number, softness: number, shade: number): Texture {
   const resource = new Uint8Array(width * height * 4);
   for (let i = 0; i < cover.length; i++) {
     resource[i * 4] = resource[i * 4 + 1] = resource[i * 4 + 2] = Math.round(light[i]! * 255);
-    resource[i * 4 + 3] = Math.round(cover[i]! * 255);
+    resource[i * 4 + 3] = Math.round((tips ? light[i]! : cover[i]!) * 255);
   }
   return new Texture({ source: new BufferImageSource({ resource, width, height, alphaMode: 'premultiplied-alpha' }) });
 }

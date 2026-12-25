@@ -34,7 +34,7 @@
 │   ├── physics.config.json      # 重力、擺盪張力、空氣阻力、土狼時間等純數值
 │   ├── biomes.config.json       # 四大生態高度帶色票、霧氣濃度、粒子參數
 │   ├── abilities.config.json    # 衝刺冷卻、滑翔升力係數、種子解鎖條件
-│   ├── survival.config.json     # 血量、力氣、瘴氣下邊界、氣流帶、難度曲線
+│   ├── survival.config.json     # 血量、回血藥水、力氣、瘴氣下邊界、氣流帶、難度曲線
 │   ├── hazards.config.json      # 怪物與危害，各樹種的組合權重
 │   └── buffs.config.json        # 五種 Buff 的效果、時間、出現高度
 ├── core/
@@ -62,13 +62,15 @@
 │   ├── WeatherSystem.ts         # 晴朗、山嵐濃霧、雷雨（樹幹變滑＋落雷預警）、高空降雪
 │   ├── SurvivalSystem.ts        # 統籌血量、危害、Buff、氣流帶與瘴氣
 │   ├── Health.ts / KillPlane.ts / Difficulty.ts
-│   └── Hazards.ts / Buffs.ts / AirStreams.ts
+│   └── Hazards.ts / Buffs.ts / Potions.ts / AirStreams.ts
 ├── rendering/
 │   ├── ParallaxBackground.ts    # 5 層深度視差森林剪影與體積光 (God Rays)
 │   ├── BackdropPass.ts          # 樹後面的一切先畫到一張紋理，省下反鋸齒的成本
+│   ├── CrownShape.ts            # 樹頂收尖與樹冠的形狀（純計算，不改樹的資料）
+│   ├── CrownRenderer.ts / LeafClumps.ts / CrownLight.ts # 樹冠繪製、葉簇紋理、天光與浮塵
 │   ├── JuicyEffects.ts          # 頓幀 (Hitstop)、螢幕微震動、殘影拖尾、擠壓拉伸
 │   └── shaders/                 # 自訂 PixiJS v8 着色器（風吹樹葉擺動、水面反光）
-├── ui/                          # HTML 介面：狀態面板、結算、主題（木牌、鍵帽）
+├── ui/                          # HTML 介面：狀態面板、結算、主題（木牌、鍵帽、三種字體、等寬數字）
 ├── audio/
 │   └── SoundSynthesizer.ts      # Web Audio API 動態風速音量與互動音效合成
 └── debug/
@@ -78,9 +80,11 @@
 ---
 
 ## 4. 生存與難度規則 (Survival & Difficulty)
-- **血量**：受傷後有短暫無敵；歸零即結算。撿風之種子、停在樹枝或樹洞會回復。
+- **血量**：受傷後有短暫無敵；歸零即結算。**不會自己回復**，只能撿樹枝上的回血藥水瓶；滿血時不會喝掉，瓶子留在原地。藥水每隔一段高度一瓶，站在樹幹外側的樹枝上，並與 Buff 保持距離；一般模式登頂前的最後一小段不放。
 - **力氣**：抓藤蔓、收放、滑翔、衝刺會消耗，海拔越高越費力；歸零會滑手，回到門檻才能再抓。
 - **下邊界**：瘴氣跟著最高海拔上升、不會後退；無盡模式與雲海、山嵐取最高的一條。
 - **危害必須可預判**：落石與雷擊一定先畫警示線，且標示寬度等於實際命中範圍；衝刺可以撞開甲蟲與胡蜂。
 - **難度**：一般模式依高度分層、層間平滑過渡；無盡模式隨高度連續增加並有上限。調間距後仍須保證從地面爬得到頂（`tests/world/Species.test.ts`）。
+- **結算後**：登頂或倒下的那一刻起，不再撿到種子，雷擊不再命中，也不再震動畫面。
+- **樹冠只是外觀**：一般模式的樹頂收成尖、罩上樹冠，但碰撞、錨點、樹枝與登頂位置都不變，葉子也不會畫在踏面前面。
 - **公平**：動過血量、危害、Buff 或難度的設定，該次無盡紀錄不列入。

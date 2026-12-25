@@ -2,9 +2,11 @@
  * Draws a TreeData with PixiJS v8 Graphics: everything procedural, except the parts there is a
  * picture for (TreePictures).
  *
- * Back to front: canopy (banyan clumps with a rim of leaves, fir needle tiers), branches with
- * their grain and moss, twigs (out to anchors past the tips), aerial roots, trunk, the collars
- * where limbs leave it, hollows (glow and airflow streaks), crossbars, swamp, anchors.
+ * Back to front: canopy (banyan clumps with a rim of leaves, fir needle tiers), the back of the
+ * crown (only at the top of the classic climb: CrownShape, CrownRenderer), branches with their
+ * grain and moss, twigs (out to anchors past the tips), aerial roots, trunk, the collars
+ * where limbs leave it, hollows (glow and airflow streaks), crossbars, swamp, the front of the
+ * crown, anchors.
  * The canopy sits behind the branches so it never hides a surface to stand on; while pictures
  * are in use those surfaces also get a dark outline and a light top edge, to stand out from
  * whatever the pictures show. The ground has the same top edge, tinted with moss. A tree with `decor.barkTint` has its bark and branch colours mixed
@@ -38,10 +40,12 @@ import {
   reversePairs,
 } from './BranchDetail';
 import { conifer, CONIFER_BOX, CONIFER_WIDTHS, shapeFor } from './Conifer';
+import { drawCrown } from './CrownRenderer';
+import { growCrown } from './CrownShape';
 import { foliage, FOLIAGE_KINDS } from './Foliage';
 import { woodGrain } from './NoiseTextures';
 import { cylinderShading, mergeBands, smooth, type ShadeBand } from './Shading';
-import { softEllipse, softFill, softShapes } from './SoftShapes';
+import { MIRROR, softEllipse, softFill, softShapes } from './SoftShapes';
 import { TreePictures, type BarkSlice, type BranchWood, type TreePictureSource } from './TreePictures';
 import { drawWireframe } from './TreeWireframe';
 
@@ -61,14 +65,14 @@ const SILT_SEED_SALT = 0x5117;
 const CANOPY_SEED_SALT = 0xc0f1;
 /** Decorrelates the leaves round the clumps, so that they never move the clumps. */
 const LEAF_SEED_SALT = 0x1eaf;
-/** Turns a texture round from left to right. */
-const MIRROR = new Matrix(-1, 0, 0, 1, 1, 0);
 /** Pieces along an aerial root. */
 const ROOT_STEPS = 10;
 /** Safety cap on puffs per canopy clump and streaks per hollow. */
 const MAX_PUFFS = 24;
 /** Points along each wavy airflow streak. */
 const STREAK_POINTS = 12;
+/** Px the tree's own needle tiers may reach up into the crown. */
+const CROWN_OVERLAP = 160;
 /** An opacity this small counts as hidden. */
 const HIDDEN = 1e-6;
 /** An opacity too small to change any of the 256 levels of a colour. */
@@ -127,6 +131,9 @@ export class TreeRenderer {
 
   private readonly canopyLayer = new Graphics({ label: 'canopy' });
   private readonly leafLayer = new Graphics({ label: 'canopy-leaves' });
+  /** The crown round the tip of the trunk: behind the branches, and before the trunk. */
+  private readonly crownBack = new Graphics({ label: 'crown-back' });
+  private readonly crownFront = new Graphics({ label: 'crown-front' });
   private readonly branchLayer = new Graphics({ label: 'branches' });
   /** On the branches: wood grain (it only darkens), then moss and the lit rim. */
   private readonly branchGrain = new Graphics({ label: 'branch-grain' });
@@ -168,6 +175,7 @@ export class TreeRenderer {
       this.canopyLayer,
       this.leafLayer,
       ...(p ? [p.canopy, p.roots] : []),
+      this.crownBack,
       this.branchLayer,
       ...(p ? [p.branches] : []),
       this.branchGrain,
@@ -187,6 +195,7 @@ export class TreeRenderer {
       this.crossbarGrain,
       this.crossbarTop,
       this.groundLayer,
+      this.crownFront,
       this.wireLayer,
       this.anchorLayer,
     );
@@ -214,23 +223,28 @@ export class TreeRenderer {
 
   /**
    * Draw the tree; every part is coloured by the biome palette at its own altitude. An endless
-   * chunk above the first is drawn with `{ ground: false }`: the swamp belongs to chunk 0.
+   * chunk above the first is drawn with `{ ground: false }`: the swamp belongs to chunk 0. With
+   * `{ crown: true }` the trunk ends in a point inside a crown: that is the top of the classic climb.
    */
-  draw(tree: TreeData, paletteAt: PaletteAt, ground: GroundConfig, options: { ground?: boolean } = {}): void {
+  draw(tree: TreeData, paletteAt: PaletteAt, ground: GroundConfig, options: { ground?: boolean; crown?: boolean } = {}): void {
     this.pictures?.clear();
     for (const child of this.view.children) if (child instanceof Graphics) child.clear();
     const hasGround = options.ground !== false;
     const source = this.pictures?.source;
+    const crown = options.crown ? growCrown(tree, this.style) : null;
+    // What is seen, not what is climbed: the taper, and none of the tree's own tiers up beside the crown.
+    const shown = crown ? { ...tree, trunk: crown.trunk, decor: { ...tree.decor, tiers: tree.decor.tiers.filter((t) => tree.groundY - t.y + t.height < crown.from + CROWN_OVERLAP) } } : tree;
     if (source?.mode === 'wireframe') {
-      drawWireframe(this.wireLayer, tree, source.config, hasGround ? ground : null);
+      drawWireframe(this.wireLayer, shown, source.config, hasGround ? ground : null);
     } else {
       const tint = parseHex(this.style.treeDecor.barkTintColor);
       const bark: PaletteAt = (altitude) => tintPalette(paletteAt(altitude), tint, tree.decor.barkTint);
-      this.drawCanopy(tree, paletteAt);
+      this.drawCanopy(shown, paletteAt);
+      if (crown) drawCrown({ back: this.crownBack, front: this.crownFront, shade: this.trunkGrain }, crown, tree, this.style, paletteAt, bark);
       this.drawBranches(tree, bark);
       this.drawTwigs(tree, bark);
       this.drawRoots(tree, bark);
-      this.drawTrunk(tree, bark);
+      this.drawTrunk(shown, bark);
       this.drawHollows(tree, bark);
       if (hasGround) this.drawGround(tree, paletteAt(0), ground);
     }

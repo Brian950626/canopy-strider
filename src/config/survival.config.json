@@ -1,17 +1,24 @@
 {
   "health": {
     "max": 100,
-    "invulnerable": 1.1,
-    "restHeal": 3,
-    "restDelay": 3,
-    "seedHeal": 6
+    "invulnerable": 1.1
+  },
+  "potions": {
+    "heal": 35,
+    "spacing": 1150,
+    "minAltitude": 600,
+    "summitClearance": 300,
+    "hover": 22,
+    "pickupRadius": 20,
+    "trunkClearance": 30,
+    "clear": 140
   },
   "stamina": {
-    "max": 100,
-    "swingDrain": 8,
-    "reelDrain": 12,
-    "glideDrain": 8,
-    "dashCost": 9,
+    "max": 90,
+    "swingDrain": 7.5,
+    "reelDrain": 11,
+    "glideDrain": 7.5,
+    "dashCost": 8.5,
     "airRegen": 10,
     "airDelay": 0.35,
     "groundRegen": 45,

@@ -13,6 +13,8 @@ import { prepareCrowns, TreeRenderer, type PaletteAt } from './TreeRenderer';
 export interface StackedChunk {
   index: number;
   tree: TreeData;
+  /** The top of its tree: draw a crown there. Never for a chunk of an endless tree. */
+  crown?: boolean;
 }
 
 interface Layer {
@@ -82,7 +84,7 @@ export class TreeStack {
     renderer.setZoom(this.zoom);
     renderer.setHiddenAnchors(this.hidden);
     renderer.showAnchors = this.anchorsVisible;
-    renderer.draw(c.tree, paletteAt, ground, { ground: c.index === 0 });
+    renderer.draw(c.tree, paletteAt, ground, { ground: c.index === 0, crown: c.crown });
     this.layers.set(c.index, { tree: c.tree, renderer });
   }
 

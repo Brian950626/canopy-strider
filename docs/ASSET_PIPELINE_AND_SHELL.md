@@ -19,7 +19,7 @@
 - 後面可以加部分路徑，只處理那幾張，例如 `npm run assets:optimize -- species/banyan`。
 - 每個欄位的大小上限在 `assets.config.json` 的 `budget`。
 
-**現況（2026-12-25）**：使用中 22 張、缺 19 張（由程式畫），共 1644 KB，全部符合。PNG 部分試算：無失真 612 → 608 KB；減到 256 色 612 → 183 KB，平均每個色版差約 0.5／255。兩種都還**沒有寫入**。
+**現況（2026-12-25）**：使用中 25 張、缺 16 張（由程式畫），共 1727 KB，全部符合。PNG 部分試算：無失真 612 → 608 KB；減到 256 色 612 → 183 KB，平均每個色版差約 0.5／255。兩種都還**沒有寫入**。
 
 **限制**：Node 沒有 WebP 編碼器，所以 WebP 只檢查、不重壓。真的需要時再考慮加 `sharp`，它是會編譯原生程式的套件，要先評估。
 
@@ -31,10 +31,10 @@
 
 | 類別 | 模組 | 做法 |
 |---|---|---|
-| 只畫一次 | `TreeRenderer`、`TreeStack`、`BranchDetail`、`Shading`、`TreePictures` | 一段樹出現時畫一次，離開時銷毀 |
-| 只算一次的小紋理 | `NoiseTextures`（木紋、霧）、`SoftShapes`（柔邊）、`Foliage`（葉叢）、`Conifer`（杉樹冠層） | 第一次用到時計算，之後重複貼；樹冠用的在載入時先做好 |
-| 只移動、換色 | `ParallaxBackground`、`BackdropPictures`、`HazeRenderer`、`CloudSeaRenderer` | 平鋪紋理的位移和染色 |
-| 每幀重畫 | `WeatherRenderer`（雨、雪、草）、`StreamRenderer`、`UpdraftRenderer`、`AirflowSight`、`HazardRenderer`、`CollectibleRenderer`、`SpecialAnchorRenderer`、`BuffRenderer`、`PlayerRenderer` | Graphics，只畫畫面內的 |
+| 只畫一次 | `TreeRenderer`、`TreeStack`、`BranchDetail`、`Shading`、`TreePictures`、`CrownRenderer` | 一段樹出現時畫一次，離開時銷毀 |
+| 只算一次的小紋理 | `NoiseTextures`（木紋、霧）、`SoftShapes`（柔邊）、`Foliage`（葉叢）、`Conifer`（杉樹冠層）、`LeafClumps`（登頂樹冠的葉簇） | 第一次用到時計算，之後重複貼；樹冠用的在載入時先做好 |
+| 只移動、換色 | `ParallaxBackground`、`BackdropPictures`、`HazeRenderer`、`CloudSeaRenderer`、`CrownLight`（只在樹頂附近） | 平鋪紋理或柔邊小圖的位移和染色 |
+| 每幀重畫 | `WeatherRenderer`（雨、雪、草）、`StreamRenderer`、`UpdraftRenderer`、`AirflowSight`、`HazardRenderer`、`CollectibleRenderer`、`SpecialAnchorRenderer`、`BuffRenderer`、`PotionRenderer`、`PlayerRenderer` | Graphics，只畫畫面內的 |
 | HUD | `src/ui/HudPanel`、`ProgressHud`、`EndlessHud`、`ComboHud` | 面板是 HTML，只有數值變了才更新；高度條是 Graphics |
 
 **關於 shader**：`SPEC.md` 規劃了 `rendering/shaders/`，但專案裡目前**沒有自訂 shader**。這次的木紋、苔蘚、氣壓霧都改用「算一次的小紋理」，理由是 WebGPU 和 WebGL2 完全一致、不必維護 WGSL 與 GLSL 兩份，也能在沒有瀏覽器的測試裡直接驗算。

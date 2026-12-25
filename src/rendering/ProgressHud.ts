@@ -6,8 +6,8 @@
  * - a banner across the top when an ability unlocks (queued if several come at once).
  * The numbers (seeds, clock, altitude) are HudPanel's.
  */
-import { Container, Graphics, Text } from 'pixi.js';
-import type { RenderConfig } from '../config';
+import { Container, Graphics, Text, type TextStyleFontWeight } from 'pixi.js';
+import type { RenderConfig, UiConfig } from '../config';
 import { parseHex } from '../core/Color';
 import { clamp } from '../core/MathUtils';
 import type { SeedSpot } from '../world/SeedField';
@@ -42,6 +42,11 @@ export function progressY(altitude: number, summit: number, top: number, bottom:
   return bottom - (bottom - top) * clamp(altitude / summit, 0, 1);
 }
 
+/** Screen y between band i - 1 and band i: whole pixels, so that the bands neither overlap nor leave a seam. */
+export function bandEdge(i: number, top: number, bottom: number): number {
+  return Math.round(bottom - ((bottom - top) * i) / HUD_BANDS);
+}
+
 export interface HudReading {
   altitude: number;
   bestAltitude: number;
@@ -67,7 +72,11 @@ export class ProgressHud {
   private readonly queue: string[] = [];
   private bannerAge = Infinity;
 
-  constructor(private readonly style: HudStyle) {
+  /** `ui`: the page's fonts. */
+  constructor(
+    private readonly style: HudStyle,
+    private readonly ui: Pick<UiConfig, 'headingFont' | 'headingWeight'>,
+  ) {
     this.banner = new Text({ text: '' });
     this.applyStyle();
     this.banner.anchor.set(0.5);
@@ -79,10 +88,11 @@ export class ProgressHud {
   applyStyle(): void {
     const s = this.style;
     this.banner.style = {
-      fontFamily: s.fontFamily,
+      fontFamily: this.ui.headingFont,
       fontSize: s.bannerFontSize,
       fill: s.bannerColor,
-      fontWeight: '600',
+      fontWeight: String(this.ui.headingWeight) as TextStyleFontWeight,
+      letterSpacing: s.bannerFontSize * 0.06,
       stroke: { color: s.trackColor, width: 5, join: 'round' },
     };
   }
@@ -109,10 +119,10 @@ export class ProgressHud {
       this.bandsColors = r.bandColors;
       const b = this.bands.clear();
       b.roundRect(x - s.width / 2, top, s.width, bottom - top, s.cornerRadius).fill({ color: parseHex(s.trackColor), alpha: s.trackAlpha });
-      const step = (bottom - top) / HUD_BANDS;
       const inner = Math.max(s.width - 2, 0);
       for (let i = 0; i < HUD_BANDS; i++) {
-        b.rect(x - inner / 2, bottom - (i + 1) * step, inner, step + 0.5).fill({ color: r.bandColors[i] ?? 0, alpha: s.bandAlpha });
+        const y = bandEdge(i + 1, top, bottom);
+        b.rect(x - inner / 2, y, inner, bandEdge(i, top, bottom) - y).fill({ color: r.bandColors[i] ?? 0, alpha: s.bandAlpha });
       }
     }
     const g = this.bar.clear();

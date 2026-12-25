@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { createConfig } from '../../src/config';
-import { ProgressHud, formatTime, progressY, seedCounter } from '../../src/rendering/ProgressHud';
+import { HUD_BANDS, ProgressHud, bandEdge, formatTime, progressY, seedCounter } from '../../src/rendering/ProgressHud';
 
 describe('formatTime', () => {
   it('shows minutes, seconds and tenths, never rounding up into the next second', () => {
@@ -30,6 +30,16 @@ describe('progressY', () => {
   });
 });
 
+describe('bandEdge', () => {
+  it('cuts the bar into bands that meet on whole pixels, so that no line shows between them', () => {
+    expect([bandEdge(0, 207, 708), bandEdge(HUD_BANDS, 207, 708)]).toEqual([708, 207]);
+    for (let i = 0; i < HUD_BANDS; i++) {
+      expect(Number.isInteger(bandEdge(i, 207, 708))).toBe(true);
+      expect(bandEdge(i + 1, 207, 708)).toBeLessThan(bandEdge(i, 207, 708));
+    }
+  });
+});
+
 describe('seedCounter', () => {
   it('shows collected / total on a classic climb and only the count in endless mode', () => {
     expect(seedCounter(3, 12)).toBe('風之種子 3 / 12');
@@ -43,7 +53,7 @@ describe('ProgressHud in endless mode', () => {
   });
 
   it('leaves the bar to EndlessHud and brings it back for a classic climb', () => {
-    const hud = new ProgressHud(createConfig().render.progressHud);
+    const hud = new ProgressHud(createConfig().render.progressHud, createConfig().render.ui);
     const bar = () => ['progress-bands', 'progress-bar'].map((label) => hud.view.getChildByLabel(label)!.visible);
     hud.render(reading(true), 1280, 720, 1 / 60);
     expect(bar()).toEqual([false, false]);

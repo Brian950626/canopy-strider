@@ -67,6 +67,8 @@ export interface GameEvents {
   /** A buff was picked up (`index` is its place in buffs.config.json), or its time ran out. */
   'buff:gain': { id: BuffId; index: number; x: number; y: number };
   'buff:end': { id: BuffId };
+  /** A healing potion gave back `amount` health (`share` of the whole); it stood at (x, y). */
+  'potion:drink': { x: number; y: number; amount: number; share: number };
   /** Entered an air stream. */
   'stream:enter': { x: number; y: number };
   /** Lightning at strike x hit the player at height y: thrown toward dir, energyLost drained. */

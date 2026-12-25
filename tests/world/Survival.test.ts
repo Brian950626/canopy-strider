@@ -11,8 +11,9 @@ import { difficultyAt, tierAt } from '../../src/world/Difficulty';
 import { HazardField, beetleAt, hornetAt, placeHazards, type HazardSpot, type HazardTarget } from '../../src/world/Hazards';
 import { Health } from '../../src/world/Health';
 import { KillPlane, lowestSurface } from '../../src/world/KillPlane';
+import { PotionField, placePotions } from '../../src/world/Potions';
 import { SurvivalSystem, type SurvivalWorld } from '../../src/world/SurvivalSystem';
-import { generateTree } from '../../src/world/TreeGenerator';
+import { generateTree, trunkAt } from '../../src/world/TreeGenerator';
 
 const DT = 1 / 60;
 const SPECIES: ArchetypeId[] = ['banyan', 'spiralFir', 'windHollow'];
@@ -48,17 +49,91 @@ describe('difficulty', () => {
 });
 
 describe('health', () => {
-  it('has a moment of peace after a hit, and heals slowly at rest', () => {
+  it('has a moment of peace after a hit, and never comes back by itself', () => {
     const h = new Health(config.survival.health);
     expect(h.hurt(30)).toBe(30);
     expect(h.hurt(30)).toBe(0);
-    for (let t = 0; t < config.survival.health.restDelay - 0.1; t += DT) h.tick(DT, true);
-    expect(h.value).toBe(70);
-    for (let t = 0; t < 1; t += DT) h.tick(DT, true);
-    expect(h.value).toBeGreaterThan(71);
-    expect(h.hurt(1000)).toBeCloseTo(h.max - (100 - h.max) - (100 - 72.7), 0);
+    for (let t = 0; t < 120; t += DT) h.tick(DT);
+    expect(h.value).toBe(h.max - 30);
+    expect(h.hurt(1000)).toBe(h.max - 30);
     expect(h.dead).toBe(true);
     expect(h.heal(50)).toBe(0); // too late
+  });
+
+  it('survives any single hit when whole, even the hardest of an endless run', () => {
+    const { beetle, hornet, rockfall, lightning } = config.hazards;
+    const { damage } = config.survival.difficulty.endless;
+    for (const hit of [beetle, hornet, rockfall, lightning]) expect(hit.damage * damage.max).toBeLessThan(config.survival.health.max);
+  });
+});
+
+describe('healing potions', () => {
+  const box = (x: number, y: number) => ({ left: x - 5, right: x + 5, top: y - 5, bottom: y + 5 });
+
+  it('stand on a branch in every stretch of a climb, clear of the buffs, the same for the same seed', () => {
+    const c = config.survival.potions;
+    for (const id of SPECIES) {
+      for (let seed = 0; seed < 12; seed++) {
+        const tree = treeOf(id, seed);
+        const buffs = placeBuffs(tree, config.buffs, 0, 9240, seed);
+        const potions = placePotions(tree, c, 0, 9240, seed, buffs);
+        // One a stretch; now and then a stretch has room only next to a buff or the last bottle.
+        const stretches = Math.round((9240 - c.minAltitude) / c.spacing);
+        expect(potions.length).toBeGreaterThanOrEqual(stretches - 1);
+        expect(potions.length).toBeLessThanOrEqual(stretches);
+        potions.forEach((p, i) => expect((potions[i - 1]?.y ?? tree.groundY - c.minAltitude) - p.y).toBeLessThan(c.spacing * 2.5));
+        expect(placePotions(tree, c, 0, 9240, seed, buffs)).toEqual(potions);
+        for (const p of potions) {
+          const under = tree.branches.some((b) => b.points.some((q, i) => q.x === p.x && Math.abs(q.y - b.widths[i]! / 2 - c.hover - p.y) < 1e-6));
+          expect(under).toBe(true);
+          for (const b of buffs) expect(Math.hypot(b.x - p.x, b.y - p.y)).toBeGreaterThanOrEqual(c.clear);
+        }
+      }
+    }
+  });
+
+  it('stand out on the branches, not before the trunk, and never two together', () => {
+    const c = config.survival.potions;
+    for (const id of SPECIES) {
+      for (let seed = 0; seed < 40; seed++) {
+        const tree = treeOf(id, seed);
+        const potions = placePotions(tree, c, 0, 9240, seed);
+        potions.forEach((p, i) => {
+          const trunk = trunkAt(tree, tree.groundY - (p.y + c.hover));
+          expect(Math.abs(p.x - trunk.x) - trunk.halfWidth).toBeGreaterThanOrEqual(c.trunkClearance);
+          if (i > 0) expect(potions[i - 1]!.y - p.y).toBeGreaterThanOrEqual(c.spacing / 3);
+        });
+      }
+    }
+  });
+
+  it('fill an endless chunk to its top, but leave the last stretch to a summit free', () => {
+    const c = config.survival.potions;
+    const tops = (mode: 'classic' | 'endless') =>
+      SPECIES.flatMap((id) =>
+        Array.from({ length: 12 }, (_, seed) => {
+          const tree = treeOf(id, seed);
+          const survival = new SurvivalSystem(config, new EventBus<GameEvents>());
+          survival.sync([{ index: 0, tree, species: id, from: 0, to: 9000, seed }], mode, (a) => a, true);
+          return Math.max(...survival.potions.spots.map((p) => tree.groundY - p.y));
+        }),
+      );
+    for (const top of tops('classic')) expect(top).toBeLessThan(9000 - c.summitClearance + c.hover + 60);
+    const endless = tops('endless');
+    for (const top of endless) expect(top).toBeGreaterThan(9000 - c.spacing * 1.25);
+    expect(Math.max(...endless)).toBeGreaterThan(9000 - c.summitClearance);
+  });
+
+  it('are out of reach until touched, and gone once drunk, until the next climb', () => {
+    const field = new PotionField(config.survival.potions);
+    field.spots = [{ id: 1, x: 0, y: 0 }, { id: 2, x: 900, y: 0 }];
+    expect(field.within(box(300, 0))).toEqual([]);
+    expect(field.within(box(4, 0))).toEqual([field.spots[0]]);
+    field.take(1);
+    expect(field.isTaken(1)).toBe(true);
+    expect(field.within(box(4, 0))).toEqual([]);
+    field.reset();
+    expect(field.within(box(4, 0))).toHaveLength(1);
   });
 });
 
@@ -296,7 +371,7 @@ describe('SurvivalSystem', () => {
     const tree = treeOf(species);
     const events = new EventBus<GameEvents>();
     const log: [keyof GameEvents, unknown][] = [];
-    for (const type of ['player:hurt', 'shield:break', 'buff:gain', 'buff:end', 'leech:cling', 'stream:enter', 'charm:absorb', 'rock:warn'] as const) events.on(type, (e) => log.push([type, e]));
+    for (const type of ['player:hurt', 'shield:break', 'buff:gain', 'buff:end', 'potion:drink', 'leech:cling', 'stream:enter', 'charm:absorb', 'rock:warn'] as const) events.on(type, (e) => log.push([type, e]));
     const { glide, dash, energy } = config.abilities;
     const collision = new CollisionSystem(tree, config.world.ground);
     const player = new PlayerEntity({ ...config.physics, glide, dash, energy, stamina: config.survival.stamina }, collision, tree.anchors, { events });
@@ -368,7 +443,7 @@ describe('SurvivalSystem', () => {
     expect(survival.buffs.has('amberShield')).toBe(false);
     expect(log.filter(([type]) => type === 'shield:break')).toHaveLength(1);
     expect(survival.wardStrike(player)).toBe(true);
-    for (let t = 0; t <= config.survival.health.invulnerable + DT; t += DT) survival.health.tick(DT, false);
+    for (let t = 0; t <= config.survival.health.invulnerable + DT; t += DT) survival.health.tick(DT);
     expect(survival.wardStrike(player)).toBe(false);
   });
 
@@ -379,6 +454,60 @@ describe('SurvivalSystem', () => {
     step();
     expect(log.filter(([type]) => type === 'buff:gain')).toHaveLength(1);
     expect(survival.buffs.isTaken(spot.id)).toBe(true);
+  });
+
+  it('drinks a potion when hurt, and only as much of it as was missing', () => {
+    const { survival, player, world, step, log } = rig();
+    const { heal } = config.survival.potions;
+    const [first, second] = [survival.potions.spots[0]!, survival.potions.spots[1]!];
+    const drunk = () => log.filter(([type]) => type === 'potion:drink').map(([, e]) => e);
+    survival.health.hurt(heal + 20);
+    player.spawn(first.x, first.y);
+    step();
+    expect(survival.health.value).toBe(survival.health.max - 20);
+    expect(survival.potions.isTaken(first.id)).toBe(true);
+    step(30);
+    expect(drunk()).toEqual([{ x: first.x, y: first.y, amount: heal, share: heal / survival.health.max }]);
+    player.spawn(second.x, second.y);
+    survival.step(DT, player, world);
+    expect(survival.health.value).toBe(survival.health.max);
+    expect(drunk()[1]).toMatchObject({ amount: 20 });
+  });
+
+  it('tells nobody who is hurt that they are in full health, even with potions set to give nothing', () => {
+    const { survival, player, step } = rig();
+    config.survival.potions.heal = 0;
+    survival.health.hurt(20);
+    const spot = survival.potions.spots[0]!;
+    player.spawn(spot.x, spot.y);
+    step();
+    expect(survival.potions.isTaken(spot.id)).toBe(false);
+    expect(survival.spare).toBe(false);
+  });
+
+  it('leaves a potion standing in full health, and says so while it is in reach', () => {
+    const { survival, player, step, log } = rig();
+    const spot = survival.potions.spots[0]!;
+    player.spawn(spot.x, spot.y);
+    step();
+    expect(survival.potions.isTaken(spot.id)).toBe(false);
+    expect(survival.spare).toBe(true);
+    expect(log.some(([type]) => type === 'potion:drink')).toBe(false);
+    player.spawn(spot.x, spot.y - 2000);
+    step();
+    expect(survival.spare).toBe(false);
+  });
+
+  it('gives health back for nothing else: not for rest in a hollow, nor for a dew flask', () => {
+    const { survival, player, world, tree } = rig('windHollow');
+    const h = tree.decor.hollows[0]!;
+    survival.health.hurt(40);
+    player.spawn(h.x, h.y);
+    for (let t = 0; t < 20; t += DT) survival.health.tick(DT);
+    survival.prepare(player, world);
+    survival.gain('dewFlask', player, h.x, h.y);
+    expect(survival.resting).toBe(true);
+    expect(survival.health.value).toBe(survival.health.max - 40);
   });
 
   it('rests in a hollow: stamina comes back even on the vine', () => {
@@ -393,14 +522,19 @@ describe('SurvivalSystem', () => {
     const { survival, tree } = rig();
     const taken = survival.buffs.spots[0]!;
     survival.buffs.collect({ left: taken.x, right: taken.x, top: taken.y, bottom: taken.y });
+    const drunk = survival.potions.spots[0]!.id;
+    survival.potions.take(drunk);
     const stretch = (index: number) => ({ index, tree, species: 'banyan' as const, from: 0, to: 9240, seed: index });
     survival.sync([stretch(0), stretch(1)], 'endless', (a) => a);
     const ids = [...survival.buffs.spots, ...survival.hazards.states.map((s) => s.spot), ...survival.streams].map((s) => s.id);
     expect(survival.buffs.isTaken(taken.id)).toBe(true);
     expect(new Set(survival.buffs.spots.map((s) => s.id)).size).toBe(survival.buffs.spots.length);
     expect(ids.some((id) => id >= 100000)).toBe(true);
+    expect(survival.potions.isTaken(drunk)).toBe(true);
+    expect(new Set(survival.potions.spots.map((s) => s.id)).size).toBe(survival.potions.spots.length);
     survival.sync([stretch(1)], 'endless', (a) => a);
     expect(survival.buffs.spots.every((s) => s.id >= 100000)).toBe(true);
+    expect(survival.potions.spots.every((s) => s.id >= 100000)).toBe(true);
   });
 
   it('puts nothing of the old tree on a new one', () => {
@@ -412,17 +546,21 @@ describe('SurvivalSystem', () => {
     };
     plant('banyan', true);
     survival.buffs.collect({ left: -1e5, right: 1e5, top: -1e5, bottom: 1e5 });
+    for (const s of survival.potions.spots) survival.potions.take(s.id);
     const fir = plant('spiralFir', true);
     expect(survival.hazards.states.map((s) => s.spot)).toEqual(fir);
     expect(survival.hazards.states.some((s) => s.spot.kind === 'beetle')).toBe(false);
     expect(survival.buffs.spots.some((s) => survival.buffs.isTaken(s.id))).toBe(false);
+    expect(survival.potions.spots.some((s) => survival.potions.isTaken(s.id))).toBe(false);
   });
 
   it('is whole again after a reset', () => {
     const { survival, player, world } = rig();
     survival.gain('longHook', player, 0, 0);
     survival.hurt(20, 'beetle', 1, player, world);
+    survival.potions.take(survival.potions.spots[0]!.id);
     survival.reset();
+    expect(survival.potions.isTaken(survival.potions.spots[0]!.id)).toBe(false);
     expect(survival.health.value).toBe(survival.health.max);
     expect(survival.buffs.active).toEqual([]);
     expect(survival.plane.active).toBe(false);

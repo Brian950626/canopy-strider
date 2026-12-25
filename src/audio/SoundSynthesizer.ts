@@ -1327,28 +1327,7 @@ export class SoundSynthesizer {
   /** Soft upward sine pop when shaking off a moss leech. */
   playLeechShake(): void {
     if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
-    const ctx = this.ctx;
-    const s = this.settings.leechShake;
-    const peak = this.clampGain(s.gain);
-    if (peak <= MIN_EXP_GAIN) return;
-
-    const now = ctx.currentTime;
-    const dur = this.safeDuration(s.duration);
-    const sweepDur = this.clampedSpan(s.sweepDuration, dur);
-
-    const osc = ctx.createOscillator();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(this.clampFreq(ctx, s.startFreq), now);
-    osc.frequency.exponentialRampToValueAtTime(this.clampFreq(ctx, s.endFreq), now + sweepDur);
-
-    const popGain = ctx.createGain();
-    const stopAt = this.scheduleEnvelope(popGain.gain, now, peak, s.attack, dur);
-
-    osc.connect(popGain);
-    popGain.connect(this.masterGain);
-    this.disconnectOnEnded(osc, [osc, popGain]);
-    osc.start(now);
-    osc.stop(stopAt);
+    this.playPop(this.ctx, this.masterGain, this.ctx.currentTime, this.settings.leechShake);
   }
 
   /** Accelerating crumbling-pebble noise ticks warning of an imminent rockfall. */
@@ -1455,6 +1434,43 @@ export class SoundSynthesizer {
 
     this.playFmBell(ctx, this.masterGain, now, rootFreq, bellParams);
     this.playFmBell(ctx, this.masterGain, now + this.safeDelay(s.secondNoteDelay), secondFreq, bellParams);
+  }
+
+  /** A healing potion: the cork, a few gulps, each higher than the last, and a warm bell. */
+  playPotion(): void {
+    if (!this.ctx || !this.masterGain || !this.noiseBuffer || this.ctx.state !== 'running') return;
+    const ctx = this.ctx;
+    const s = this.settings.potion;
+    const now = ctx.currentTime;
+    const gulps = Number.isFinite(s.gulpCount) ? clamp(Math.round(s.gulpCount), 0, MAX_ARPEGGIO_NOTES) : 0;
+    const gap = this.safeDelay(s.gulpGap);
+
+    this.playNoiseSwell(ctx, this.masterGain, this.noiseBuffer, now, {
+      startFrequency: s.corkFrequency,
+      endFrequency: s.corkFrequency,
+      q: s.corkQ,
+      attack: s.corkAttack,
+      duration: s.corkDuration,
+      gain: s.corkGain,
+    });
+    for (let i = 0; i < gulps; i++) {
+      this.playPop(ctx, this.masterGain, now + (i + 1) * gap, {
+        startFreq: transposeFrequency(s.gulpStartFreq, i * s.gulpStepSemitones),
+        endFreq: transposeFrequency(s.gulpEndFreq, i * s.gulpStepSemitones),
+        sweepDuration: s.gulpSweep,
+        attack: s.gulpAttack,
+        duration: s.gulpDuration,
+        gain: s.gulpGain,
+      });
+    }
+    this.playFmBell(ctx, this.masterGain, now + (gulps + 1) * gap, s.bellFrequency, {
+      modulatorRatio: s.modulatorRatio,
+      modulatorIndex: s.modulatorIndex,
+      modulatorDecay: s.modulatorDecay,
+      attack: s.bellAttack,
+      decay: s.bellDecay,
+      gain: s.bellGain,
+    });
   }
 
   /** Two soft falling notes when a power-up expires. */
@@ -1568,6 +1584,7 @@ export class SoundSynthesizer {
       bus.on('charm:absorb', () => this.playRodDischarge()),
       bus.on('buff:gain', (e) => this.playBuff(e.index)),
       bus.on('buff:end', () => this.playBuffEnd()),
+      bus.on('potion:drink', () => this.playPotion()),
       bus.on('stream:enter', () => this.playStreamEnter()),
       bus.on('run:fall', () => this.playDefeat()),
     ];
@@ -1713,6 +1730,35 @@ export class SoundSynthesizer {
 
     carrier.start(startTime);
     carrier.stop(voiceStop);
+  }
+
+  /** A short sine that slides from one pitch to another. */
+  private playPop(
+    ctx: AudioContext,
+    masterGain: GainNode,
+    startTime: number,
+    params: { startFreq: number; endFreq: number; sweepDuration: number; attack: number; duration: number; gain: number },
+  ): void {
+    const peak = this.clampGain(params.gain);
+    if (peak <= MIN_EXP_GAIN) return;
+
+    const dur = this.safeDuration(params.duration);
+    const osc = ctx.createOscillator();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(this.clampFreq(ctx, params.startFreq), startTime);
+    osc.frequency.exponentialRampToValueAtTime(
+      this.clampFreq(ctx, params.endFreq),
+      startTime + this.clampedSpan(params.sweepDuration, dur),
+    );
+
+    const popGain = ctx.createGain();
+    const stopAt = this.scheduleEnvelope(popGain.gain, startTime, peak, params.attack, dur);
+
+    osc.connect(popGain);
+    popGain.connect(masterGain);
+    this.disconnectOnEnded(osc, [osc, popGain]);
+    osc.start(startTime);
+    osc.stop(stopAt);
   }
 
   private playNoiseSwell(

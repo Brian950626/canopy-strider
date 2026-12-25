@@ -47,8 +47,9 @@ export class RunProgress {
     this.assisted = true;
   }
 
-  /** Count `n` new seeds; returns the abilities whose threshold this crossed, in order. */
+  /** Count `n` new seeds; returns the abilities whose threshold this crossed, in order. None once the run is over. */
   addSeeds(n: number): AbilityId[] {
+    if (this.finished) return [];
     const before = this.seeds;
     this.seeds += Math.max(0, n);
     return this.abilities().filter((id) => before < this.threshold(id) && this.seeds >= this.threshold(id));

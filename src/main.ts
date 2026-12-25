@@ -27,6 +27,7 @@ import { Camera } from './rendering/Camera';
 import { CollectibleRenderer } from './rendering/CollectibleRenderer';
 import { BackdropPass } from './rendering/BackdropPass';
 import { BuffRenderer } from './rendering/BuffRenderer';
+import { PotionRenderer } from './rendering/PotionRenderer';
 import { HazardRenderer } from './rendering/HazardRenderer';
 import { StreamRenderer } from './rendering/StreamRenderer';
 import { JuicyEffects } from './rendering/JuicyEffects';
@@ -34,6 +35,8 @@ import { ParallaxBackground } from './rendering/ParallaxBackground';
 import { HUD_BANDS, ProgressHud, formatTime, hudBandAltitude } from './rendering/ProgressHud';
 import { HudPanel } from './ui/HudPanel';
 import { ResultsOverlay, type RunResult } from './ui/ResultsOverlay';
+import { iconElement } from './ui/icons';
+import { showStartError } from './ui/startError';
 import { applyTheme } from './ui/theme';
 import { WeatherRenderer } from './rendering/WeatherRenderer';
 import { PlayerRenderer } from './rendering/PlayerRenderer';
@@ -52,6 +55,7 @@ import { FlowCombo } from './world/FlowCombo';
 import { SpecialAnchors, placeSpecials, type SpecialState } from './world/SpecialAnchors';
 import { SpecialAnchorRenderer } from './rendering/SpecialAnchorRenderer';
 import { ComboHud } from './rendering/ComboHud';
+import { CrownLight } from './rendering/CrownLight';
 import { EndlessStream, classicAltitude, speciesAt } from './world/EndlessWorld';
 import { EndlessBiomes } from './world/EndlessBiomes';
 import { EndlessRecords, RecordChase, recordOf, type EndlessBoard, type EndlessRecord } from './world/EndlessRecords';
@@ -74,8 +78,6 @@ const WORLD_SEED_RANGE = 100000;
 const GO_SUMMIT_MARGIN = 10;
 /** DevPanel preview in endless mode: stream updates allowed to load the chunks at the altitude. */
 const PREVIEW_STREAM_STEPS = 64;
-/** DevPanel 'Test hit': as hard as a rock. */
-const TEST_HIT = 22;
 /** Wind strength and breeze change slowly with height: one answer for this many px. */
 const WIND_CACHE_STEP = 8;
 /** The altitude bar stands this far under the HUD panel (room for its star or arrow). */
@@ -144,8 +146,11 @@ async function bootstrap(): Promise<void> {
   const miasma = new CloudSeaRenderer(config.render.miasma);
   const streamView = new StreamRenderer(config.render.streamView);
   const buffView = new BuffRenderer(config.render.buffView, config.buffs.kinds);
+  const potionView = new PotionRenderer(config.render.potionView);
   const hazardView = new HazardRenderer(config.render.hazardView, config.hazards);
-  world.addChild(parallax.cloudView, treeStack.view, updraftView.view, streamView.view, weatherView.worldView, windRenderer.view, parallax.particleView, buffView.view, hazardView.view, miasma.view, mistTide.view, cloudSea.view, playerRenderer.view);
+  // The sky's light over the crown at the summit, behind the tree and before it.
+  const crownLight = new CrownLight(config.render);
+  world.addChild(parallax.cloudView, crownLight.back, treeStack.view, updraftView.view, streamView.view, weatherView.worldView, windRenderer.view, parallax.particleView, crownLight.front, potionView.view, buffView.view, hazardView.view, miasma.view, mistTide.view, cloudSea.view, playerRenderer.view);
   // World space again, but over the mist and rain: warnings and the arrows of the air streams.
   const overlay = new Container({ label: 'overlay' });
   overlay.addChild(streamView.overView, hazardView.overView);
@@ -157,8 +162,8 @@ async function bootstrap(): Promise<void> {
   const newStream = () => new EndlessStream(config.world, config.abilities.seeds, config.world.specialAnchors, config.weather.storm, spacingAt);
   let stream: EndlessStream | null = mode === 'endless' ? newStream() : null;
   let tree: TreeData = stream ? stream.world : generateTree(config.world, spacingAt);
-  /** The chunks to draw: endless chunks, or the classic tree as chunk 0. */
-  const stackedChunks = () => (stream ? stream.chunks : [{ index: 0, tree }]);
+  /** The chunks to draw: endless chunks, or the classic tree as chunk 0, with a crown at its top. */
+  const stackedChunks = () => (stream ? stream.chunks : [{ index: 0, tree, crown: true }]);
   /** Camera range: the whole classic tree, or the kept chunks and a glimpse of the clouds below. */
   const worldBounds = () => ({ min: stream && !stream.hasSwamp ? Math.max(stream.floor - CLOUD_VIEW_MARGIN, 0) : 0, max: tree.height });
   const windLayout = (): WindLayout => ({
@@ -219,51 +224,45 @@ async function bootstrap(): Promise<void> {
   const specials = new SpecialAnchors(config.world.specialAnchors, events);
   const combo = new FlowCombo(config.abilities.combo);
   combo.connect(events);
-  /** Where the current bolt ends: the branch that took it, the player it hit, or null. */
-  let boltTarget: Vec2 | null = null;
   /** A strike from this step's weather, applied after the player moved (see the step). */
   let pendingStrike: number | null = null;
   /** The copper blossom that drew the strike now being warned, if any. */
   let drawnRod: SpecialState | null = null;
   weather.onWarning = (x) => {
     drawnRod = null;
-    if (run.finished) return; // the storm is only scenery behind the results
     const rod = specials.attractStrike(x, player.body.pos.y);
     if (rod && weather.redirectStrike(rod.spot.x)) drawnRod = rod;
   };
-  weather.onStrike = (x) => {
-    juice.addTrauma(config.weather.storm.strikeTrauma);
-    boltTarget = null;
-    pendingStrike = x;
-  };
+  weather.onStrike = (x) => (pendingStrike = x);
   /** Lightning meets the player: hit (thrown, stunned, drained) or sheltered by a branch. */
   const applyStrike = (x: number) => {
     const storm = config.weather.storm;
+    juice.addTrauma(storm.strikeTrauma);
     // A strike a copper blossom drew ends on it, charging it full; the player is spared.
     const rod = drawnRod;
     drawnRod = null;
     if (rod && rod.spot.x === x) {
-      boltTarget = { x: rod.spot.x, y: rod.spot.y };
+      weather.boltTarget = { x: rod.spot.x, y: rod.spot.y };
       specials.strikeRod(rod.spot.anchorId);
       return;
     }
     // A charm or a shield takes a strike that would have hit.
     const lightningOn = resolveStrike(x, { x: player.body.pos.x, headY: player.feetY - config.physics.player.height, facing: player.body.facing }, collision, storm);
     if (lightningOn.kind === 'hit' && survival.wardStrike(player)) {
-      boltTarget = { x: player.body.pos.x, y: player.body.pos.y };
+      weather.boltTarget = { x: player.body.pos.x, y: player.body.pos.y };
       return;
     }
     const { outcome, energyLost } = strikePlayer(x, player, config.physics.player.height, collision, storm);
     const { pos } = player.body;
     if (outcome.kind === 'hit') {
-      boltTarget = { x: pos.x, y: pos.y };
+      weather.boltTarget = { x: pos.x, y: pos.y };
       specials.forgetHook(); // knocked off the vine: no fling or escape from it
       juice.hitstop(storm.hitHitstop);
       juice.addTrauma(storm.hitTrauma);
       events.emit('lightning:hit', { x, y: pos.y, dir: outcome.dir, energyLost });
       survival.hurt(config.hazards.lightning.damage, 'lightning', outcome.dir, player, { mode, tree });
     } else if (outcome.kind === 'sheltered') {
-      boltTarget = { x: pos.x, y: outcome.coverY };
+      weather.boltTarget = { x: pos.x, y: outcome.coverY };
       events.emit('lightning:shelter', { x, y: outcome.coverY, coverId: outcome.coverId });
     }
   };
@@ -293,10 +292,10 @@ async function bootstrap(): Promise<void> {
   const specialView = new SpecialAnchorRenderer(config.render.specialAnchorView);
   specialView.connect(events);
   world.addChildAt(specialView.view, world.getChildIndex(collectibles.view));
-  const hud = new ProgressHud(config.render.progressHud);
+  const hud = new ProgressHud(config.render.progressHud, config.render.ui);
   const endlessHud = new EndlessHud(config.render.endlessHud, config.render.progressHud, (altitude) => paletteAt(altitude).particle);
   app.stage.addChild(hud.view, endlessHud.view);
-  const comboHud = new ComboHud(config.render.comboHud);
+  const comboHud = new ComboHud(config.render.comboHud, config.render.ui);
   comboHud.connect(events);
   app.stage.addChild(comboHud.view);
   let summit = 0;
@@ -421,7 +420,6 @@ async function bootstrap(): Promise<void> {
       const unlocked = run.addSeeds(1);
       // Endless has no seed total: 0, so no all-seeds chime.
       events.emit('seed:collect', { id: spot.id, x: spot.x, y: spot.y, count: run.seeds, total: stream ? 0 : seedField.spots.length });
-      survival.health.heal(config.survival.health.seedHeal);
       for (const id of unlocked) events.emit('ability:unlock', { ability: id, name: config.abilities.unlocks[id].name });
     }
     if (spots.length > 0) applyAbilities();
@@ -465,6 +463,10 @@ async function bootstrap(): Promise<void> {
     collectibles.burst(e.x, e.y);
     juice.addTrauma(feel.seedTrauma);
   });
+  events.on('potion:drink', (e) => {
+    collectibles.burst(e.x, e.y, config.render.potionView.liquidColor);
+    juice.addTrauma(feel.seedTrauma);
+  });
   events.on('ability:unlock', (e) => {
     hud.announce(`解鎖能力：${e.name}`);
     juice.addTrauma(config.abilities.feel.unlockTrauma);
@@ -480,6 +482,7 @@ async function bootstrap(): Promise<void> {
       total: e.total,
       abilities,
       best,
+      tree: config.world.archetypes[tree.archetype].name,
       assisted: run.assisted,
       flow: { total: combo.total, bestLinks: combo.bestLinks, longestScore: combo.longestScore },
     });
@@ -498,6 +501,7 @@ async function bootstrap(): Promise<void> {
       total: endless ? 0 : seedField.spots.length,
       abilities: run.unlocked().map((id) => config.abilities.unlocks[id].name),
       best: endless ? null : (bestTimes.get(treeKey()) ?? null),
+      tree: config.world.archetypes[tree.archetype].name,
       assisted: run.assisted,
       flow: { total: combo.total, bestLinks: combo.bestLinks, longestScore: combo.longestScore },
       record: endless ? { tide: tide.active, previous: previousRecord } : undefined,
@@ -575,7 +579,10 @@ async function bootstrap(): Promise<void> {
     dashCooldown: 0,
   };
 
-  const redrawTree = () => treeStack.redraw(stackedChunks(), paletteAt, config.world.ground);
+  const redrawTree = () => {
+    treeStack.redraw(stackedChunks(), paletteAt, config.world.ground);
+    crownLight.setTree(stream ? null : tree);
+  };
   const redraw = () => {
     redrawTree();
     playerRenderer.rebuild();
@@ -659,10 +666,9 @@ async function bootstrap(): Promise<void> {
       }
       input.beginStep(dt);
       updateAim();
-      weather.update(dt, weatherAltitude(altitudeOf(player.feetY)), player.body.pos.x);
+      weather.update(dt, weatherAltitude(altitudeOf(player.feetY)), player.body.pos.x, !run.finished);
       // At the summit the climber stands still under the results screen.
       if (run.finished) {
-        pendingStrike = null; // the storm is only scenery behind the results
         player.hold();
         camera.hold();
         return;
@@ -691,7 +697,7 @@ async function bootstrap(): Promise<void> {
       const pit = pitBelow();
       if (pit && altitudeOf(player.feetY) < pit.killAltitude) defeat(pit.cause);
       // After the move, so a hit's hitstop freezes the player right where the bolt ends;
-      // a strike on the step that reached the summit is only scenery.
+      // a strike on the step that ended the run is only scenery: no hit and no shake.
       if (pendingStrike !== null) {
         if (!run.finished) applyStrike(pendingStrike);
         pendingStrike = null;
@@ -784,6 +790,7 @@ async function bootstrap(): Promise<void> {
     },
     onUnlocksChanged: () => applyAbilities(),
     onCollectSeeds: (all) => {
+      if (run.finished) return;
       const next = all ? seedField.remaining : seedField.remaining.slice(0, 1);
       run.markAssisted();
       gainSeeds(next.filter((spot) => seedField.take(spot.id)));
@@ -812,12 +819,17 @@ async function bootstrap(): Promise<void> {
     onTestHurt: () => {
       if (run.finished) return;
       run.markAssisted();
-      survival.hurt(TEST_HIT, 'rockfall', player.body.facing === 1 ? -1 : 1, player, { mode, tree });
+      survival.hurt(config.hazards.rockfall.damage, 'rockfall', player.body.facing === 1 ? -1 : 1, player, { mode, tree });
     },
     onGiveBuff: (id) => {
       if (run.finished) return;
       run.markAssisted();
       survival.gain(id, player, player.body.pos.x, player.body.pos.y);
+    },
+    onDrinkPotion: () => {
+      if (run.finished) return;
+      run.markAssisted();
+      survival.drink(player.body.pos.x, player.body.pos.y);
     },
     onSurvivalPlacement: () => plantSurvival(true),
     onGoSummit: () => {
@@ -845,6 +857,7 @@ async function bootstrap(): Promise<void> {
       applyMuteStyle();
       applyTheme(config.render.ui);
       buffView.restyle();
+      potionView.restyle();
       hud.applyStyle();
       comboHud.applyStyle();
       refreshBands();
@@ -882,9 +895,11 @@ async function bootstrap(): Promise<void> {
     haze.render(app.screen.width, app.screen.height, renderCamera.x, renderCamera.altitude, sample, simNow, weather.mist);
     particles.update(simDt, viewRect, sample.atmosphere, weather.gustTilt(wind, renderCamera.x, centreY, player.time));
     parallax.renderParticles(particles, sample);
-    weatherView.render(weather, sample, tree, wind, viewRect, app.screen.width, app.screen.height, player.time, boltTarget);
+    weatherView.render(weather, sample, tree, wind, viewRect, app.screen.width, app.screen.height, player.time, weather.boltTarget);
     // Fog, rain and drifting particles would only hide the wireframe's lines.
     weatherView.screenView.visible = haze.view.visible = parallax.cloudView.visible = parallax.particleView.visible = assets.mode !== 'wireframe';
+    crownLight.render(viewRect, simNow);
+    if (assets.mode === 'wireframe') crownLight.back.visible = crownLight.front.visible = false;
     updraftView.render(tree.terrain.updrafts, tree.groundY, viewRect, simNow);
     collectibles.step(simDt);
     collectibles.render(seedField.spots, (id) => seedField.isCollected(id), summitPoint, simNow);
@@ -894,6 +909,7 @@ async function bootstrap(): Promise<void> {
     miasma.render(survival.plane.active ? tree.groundY - survival.plane.altitude : null, viewRect, simNow);
     streamView.render(survival.streams, viewRect, simNow, weather.murk, survival.stream?.stream.id ?? null);
     buffView.render(survival.buffs.spots, (id) => survival.buffs.isTaken(id), viewRect, simNow);
+    potionView.render(survival.potions.spots, (id) => survival.potions.isTaken(id), viewRect, simNow);
     const { lightning } = weather;
     hazardView.render(survival.hazards.states, viewRect, simNow, lightning.phase === 'warning' && !run.finished ? { x: lightning.x, progress: lightning.progress, halfWidth: Math.max(config.weather.storm.hitRadius, 0) } : null);
     airflow.update(simDt, run.has('airflowSight') && player.state === 'gliding');
@@ -932,6 +948,7 @@ async function bootstrap(): Promise<void> {
         resting: survival.resting,
         carried: survival.stream !== null,
         free: player.mods.drain <= 0,
+        spare: survival.spare,
       },
       frameSeconds,
     );
@@ -972,7 +989,7 @@ async function bootstrap(): Promise<void> {
       : `— · 總${combo.total} 最長${combo.bestLinks}連`;
     stats.specials = describeSpecials(specials.spots);
     const hard = difficulty(altitude);
-    stats.survival = `血${Math.ceil(survival.health.value)} 力${Math.ceil(player.stamina?.value ?? 0)} 耗×${player.mods.drain.toFixed(2)} · 難度 距${hard.spacing.toFixed(2)} 風${hard.wind.toFixed(2)} 怪${hard.hazards.toFixed(2)} 傷${hard.damage.toFixed(2)} · 瘴氣 ${Math.round(survival.plane.altitude)} · 危害 ${survival.hazards.states.length} 氣流 ${survival.streams.length}`;
+    stats.survival = `血${Math.ceil(survival.health.value)} 力${Math.ceil(player.stamina?.value ?? 0)} 耗×${player.mods.drain.toFixed(2)} · 難度 距${hard.spacing.toFixed(2)} 風${hard.wind.toFixed(2)} 怪${hard.hazards.toFixed(2)} 傷${hard.damage.toFixed(2)} · 瘴氣 ${Math.round(survival.plane.altitude)} · 危害 ${survival.hazards.states.length} 氣流 ${survival.streams.length} 藥水 ${survival.potions.spots.filter((s) => !survival.potions.isTaken(s.id)).length}/${survival.potions.spots.length}`;
     stats.endless = stream
       ? `無盡 · 樹段 ${stream.chunks.map((c) => c.index).join(',')} · 雲海 ${stream.hasSwamp ? '—' : Math.round(stream.floor)} · 頂 ${Math.round(tree.height)} · 山嵐 ${tide.active ? `${Math.round(tide.altitude)}（${tide.speed.toFixed(1)} px/s）` : '關'}`
       : '經典';
@@ -1043,14 +1060,15 @@ async function bootstrap(): Promise<void> {
   function applyMuteStyle(): void {
     const mb = config.render.muteButton;
     Object.assign(muteButton.style, {
-      position: 'fixed', left: `${mb.left}px`, bottom: `${mb.bottom}px`, width: `${mb.size}px`, height: `${mb.size}px`,
-      borderRadius: `${mb.radius}px`, border: `${mb.borderWidth}px solid ${mb.border}`, background: mb.background,
-      color: mb.foreground, opacity: String(mb.alpha), fontSize: `${Math.round(mb.size * mb.iconScale)}px`, cursor: 'pointer', padding: '0',
+      left: `${mb.left}px`, bottom: `${mb.bottom}px`, width: `${mb.size}px`, height: `${mb.size}px`,
+      borderRadius: `${mb.radius}px`, borderWidth: `${mb.borderWidth}px`, opacity: String(mb.alpha),
     });
+    const icon = Math.round(mb.size * mb.iconScale);
+    muteButton.firstElementChild?.setAttribute('width', String(icon));
   }
-  applyMuteStyle();
   const refreshMute = () => {
-    muteButton.textContent = sound.muted ? '🔇' : '🔊';
+    muteButton.replaceChildren(iconElement(sound.muted ? 'muted' : 'sound'));
+    applyMuteStyle();
     muteButton.setAttribute('aria-label', '靜音 (M)'); // pressed or not says the rest
     muteButton.setAttribute('aria-pressed', String(sound.muted));
   };
@@ -1123,7 +1141,5 @@ function describeSpecials(spots: readonly SpecialState[]): string {
 
 bootstrap().catch((error: unknown) => {
   console.error('[bootstrap] failed to start', error);
-  const message = document.createElement('pre');
-  message.textContent = `Failed to start: ${error instanceof Error ? error.message : String(error)}`;
-  document.body.appendChild(message);
+  showStartError(error, createConfig().render.ui);
 });

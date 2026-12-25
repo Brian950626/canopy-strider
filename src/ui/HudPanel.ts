@@ -12,6 +12,7 @@ import type { GameEvents } from '../core/GameEvents';
 import { clamp } from '../core/MathUtils';
 import { formatTime, seedCounter } from '../rendering/ProgressHud';
 import { iconElement, type IconId } from './icons';
+import { typeset } from './Numerals';
 import { keycap } from './theme';
 
 export interface HudState {
@@ -35,11 +36,15 @@ export interface HudState {
   carried: boolean;
   /** Stamina costs nothing now. */
   free: boolean;
+  /** A potion is in reach but not needed: health is full. */
+  spare: boolean;
 }
 
 export interface Meter {
   share: number;
   text: string;
+  /** What the value is measured against. */
+  max: string;
   color: string;
   low: boolean;
 }
@@ -65,7 +70,7 @@ export interface HudView {
 function meter(value: number, max: number, color: (share: number) => string, lowAt: number): Meter {
   const share = max > 0 ? clamp(value / max, 0, 1) : 0;
   // Rounded up: a climber who still stands never reads 0.
-  return { share, text: String(Math.ceil(clamp(value, 0, max) - 1e-6)), color: color(share), low: share <= lowAt };
+  return { share, text: String(Math.ceil(clamp(value, 0, max) - 1e-6)), max: String(Math.ceil(max)), color: color(share), low: share <= lowAt };
 }
 
 export function hudView(s: HudState, u: UiConfig, buffs: BuffsConfig['kinds']): HudView {
@@ -77,6 +82,7 @@ export function hudView(s: HudState, u: UiConfig, buffs: BuffsConfig['kinds']): 
   if (s.leeches > 0) chips.push({ key: 'leech', icon: 'leech', color: u.hpLow, title: `苔蛭 ×${s.leeches}`, detail: '左右甩動或衝刺甩開', share: 1, bad: true });
   if (s.resting) chips.push({ key: 'rest', icon: 'rest', color: u.staminaHigh, title: '樹洞歇息', detail: '力氣快速回復', share: 1, bad: false });
   else if (s.carried) chips.push({ key: 'stream', icon: 'wind', color: u.wind, title: '順著氣流', detail: '省力、上升、衝刺更快好', share: 1, bad: false });
+  if (s.spare) chips.push({ key: 'potion', icon: 'potion', color: u.hpHigh, title: '回血藥水', detail: '生命已滿，先留著', share: 1, bad: false });
   return {
     hp: meter(s.hp.value, s.hp.max, (share) => (share <= u.lowAt ? u.hpLow : share <= u.midAt ? u.hpMid : u.hpHigh), u.lowAt),
     stamina: meter(
@@ -117,9 +123,13 @@ interface MeterView {
   fill: HTMLElement;
   ticks: HTMLElement;
   value: HTMLElement;
+  /** '+35' over the bar, after a potion. */
+  gain: HTMLElement;
   shown: number;
   trail: number;
+  /** Seconds left of the warning and of the good news. */
   flash: number;
+  gained: number;
 }
 
 export class HudPanel {
@@ -133,6 +143,8 @@ export class HudPanel {
   private readonly chips = new Map<string, { root: HTMLElement; title: HTMLElement }>();
   private hurt = 0;
   private height = 0;
+  /** Said once by a screen reader, while `meters.hp.gained` runs. */
+  private news = '';
 
   constructor(
     private readonly style: UiConfig,
@@ -141,10 +153,12 @@ export class HudPanel {
     this.root.setAttribute('role', 'group');
     this.root.setAttribute('aria-label', '狀態');
     this.meters = { hp: this.meter('hp', '生命'), stamina: this.meter('stamina', '力氣'), wind: this.meter('wind', '風能') };
-    this.rows = [0, 1, 2].map(() => {
-      const row = { root: element('div', 'cs-row'), left: element('span', 'cs-num'), right: element('b', 'cs-num') };
+    const rows = element('div', 'cs-rows');
+    this.root.append(rows);
+    this.rows = ['cs-altitude', 'cs-clock', 'cs-below'].map((name) => {
+      const row = { root: element('div', `cs-row ${name}`), left: element('span', ''), right: element('span', '') };
       row.root.append(row.left, row.right);
-      this.root.append(row.root);
+      rows.append(row.root);
       return row;
     });
     for (const [keys, text] of HINTS) {
@@ -168,6 +182,11 @@ export class HudPanel {
       bus.on('player:hurt', () => {
         this.hurt = 1;
         hp.flash = this.style.flashTime;
+      }),
+      bus.on('potion:drink', (e) => {
+        hp.gained = this.style.gainTime;
+        typeset(hp.gain, `+${Math.ceil(e.amount)}`);
+        this.news = `喝下回血藥水，生命加 ${Math.ceil(e.amount)}`;
       }),
       bus.on('stamina:slip', flash(stamina)),
       bus.on('stamina:denied', flash(stamina)),
@@ -193,7 +212,10 @@ export class HudPanel {
 
   reset(): void {
     this.hurt = 0;
-    for (const m of Object.values(this.meters)) m.shown = m.trail = 1;
+    for (const m of Object.values(this.meters)) {
+      m.shown = m.trail = 1;
+      m.gained = 0;
+    }
   }
 
   /** `dt` in real seconds. */
@@ -207,11 +229,11 @@ export class HudPanel {
     style(ticks, '--step', `${s.energy.max > 0 ? clamp(s.dashCost / s.energy.max, 0.02, 1) * 100 : 100}%`);
     style(fill, 'opacity', s.energy.cooldown > 0 ? '0.6' : '1');
 
-    this.drawRow(0, seedCounter(s.seeds, s.seedTotal), formatTime(s.time), false);
-    this.drawRow(1, s.altitude[0], s.altitude[1], false);
+    this.drawRow(0, s.altitude[0], s.altitude[1], false);
+    this.drawRow(1, `計時 ${formatTime(s.time)}`, seedCounter(s.seeds, s.seedTotal), false);
     this.drawRow(2, s.below, '', s.belowWarn);
     this.drawChips(view.chips);
-    text(this.alert, hudAlert(s, u));
+    text(this.alert, [this.meters.hp.gained > 0 ? this.news : '', hudAlert(s, u)].filter(Boolean).join('，'));
     style(this.chipBox, 'top', `${Math.round(this.bottom + 10)}px`);
 
     this.hurt *= Math.exp(-4 * dt);
@@ -224,12 +246,12 @@ export class HudPanel {
     root.setAttribute('role', 'meter');
     root.setAttribute('aria-label', label);
     root.setAttribute('aria-valuemin', '0');
-    root.title = label;
     const track = element('div', 'cs-track');
-    const m: MeterView = { root, ghost: element('i', 'cs-ghost'), fill: element('i', 'cs-fill'), ticks: element('i', 'cs-ticks'), value: element('b', 'cs-num'), shown: 1, trail: 1, flash: 0 };
+    const m: MeterView = { root, ghost: element('i', 'cs-ghost'), fill: element('i', 'cs-fill'), ticks: element('i', 'cs-ticks'), value: element('span', 'cs-value'), gain: element('span', 'cs-gain'), shown: 1, trail: 1, flash: 0, gained: 0 };
     track.append(m.ghost, m.fill);
     if (id === 'wind') track.append(m.ticks);
-    root.append(iconElement(id), track, m.value);
+    m.gain.setAttribute('aria-hidden', 'true');
+    root.append(iconElement(id), track, m.gain, m.value);
     this.root.append(root);
     return m;
   }
@@ -240,20 +262,22 @@ export class HudPanel {
     // What was just lost stays behind for a moment.
     m.trail = Math.max(m.shown, m.trail + (to.share - m.trail) * ease(this.style.trail));
     m.flash = Math.max(m.flash - dt, 0);
+    m.gained = Math.max(m.gained - dt, 0);
     style(m.root, '--c', to.color);
     style(m.fill, 'transform', `scaleX(${m.shown.toFixed(3)})`);
     style(m.ghost, 'transform', `scaleX(${m.trail.toFixed(3)})`);
-    text(m.value, to.text);
+    typeset(m.value, `${to.text} / ${to.max}`);
     m.root.classList.toggle('cs-low', to.low);
     m.root.classList.toggle('cs-flash', m.flash > 0);
+    m.root.classList.toggle('cs-gained', m.gained > 0);
     attribute(m.root, 'aria-valuenow', to.text);
     attribute(m.root, 'aria-valuemax', String(Math.ceil(max)));
   }
 
   private drawRow(i: number, left: string, right: string, warn: boolean): void {
     const row = this.rows[i]!;
-    text(row.left, left);
-    text(row.right, right);
+    typeset(row.left, left);
+    typeset(row.right, right);
     style(row.root, 'display', left || right ? '' : 'none');
     row.root.classList.toggle('cs-warn', warn);
   }
@@ -268,7 +292,7 @@ export class HudPanel {
     for (const c of chips) {
       let chip = this.chips.get(c.key);
       if (!chip) {
-        chip = { root: element('div', c.bad ? 'cs-chip cs-bad' : 'cs-chip'), title: element('strong', 'cs-num') };
+        chip = { root: element('div', c.bad ? 'cs-chip cs-bad' : 'cs-chip'), title: element('strong', '') };
         const icon = document.createElement('span');
         icon.append(iconElement(c.icon));
         const words = document.createElement('span');
@@ -279,7 +303,7 @@ export class HudPanel {
         this.chipBox.append(chip.root);
         this.chips.set(c.key, chip);
       }
-      text(chip.title, c.title);
+      typeset(chip.title, c.title);
       style(chip.root, '--c', c.color);
       style(chip.root, '--share', c.share.toFixed(3));
     }

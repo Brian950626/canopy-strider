@@ -110,6 +110,8 @@ export interface DevPanelHooks {
   /** Survival tools: whole again, a hit, a buff. */
   onHeal(): void;
   onTestHurt(): void;
+  /** Drink a healing potion where the climber stands. */
+  onDrinkPotion(): void;
   onGiveBuff(id: BuffId): void;
   /** Where hazards, buffs or air streams are placed changed: place them again. */
   onSurvivalPlacement(): void;
@@ -390,6 +392,8 @@ const SEED_RANGES: Record<string, Range> = {
 
 /** Survival, hazards and buffs: what a slider guessed from the value would get wrong. */
 const SURVIVAL_RANGES = {
+  health: { max: [10, 400, 5], invulnerable: [0, 5, 0.05] },
+  potions: { heal: [0, 200, 1], spacing: [200, 6000, 50], minAltitude: [0, MAX_ALTITUDE, 10], summitClearance: [0, 3000, 10], hover: [0, 120, 1], pickupRadius: [0, 120, 1], trunkClearance: [0, 200, 1], clear: [0, 600, 5] },
   stamina: { max: [10, 400, 5], holdFrom: [0, 100, 1], airDelay: [0, 3, 0.05] },
   streams: { drain: [0, 2, 0.05], updraftDrain: [0, 2, 0.05], dashRecovery: [1, 10, 0.5] },
   killPlane: { classicLag: [500, 12000, 50], endlessLagStart: [500, 12000, 50], endlessLagEnd: [500, 12000, 50], endlessFrom: [0, 40000, 100], endlessTo: [0, 90000, 100] },
@@ -401,7 +405,7 @@ const SURVIVAL_RANGES = {
   buff: { weight: [0, 10, 1], fromAltitude: [0, MAX_ALTITUDE, 10], range: [1, 3, 0.05], assist: [1, 5, 0.1] },
 } satisfies Record<string, Record<string, Range>>;
 /** Settings that decide where hazards, buffs and streams are; changing one places them again. */
-const PLACEMENT_SECTIONS = new Set(['placement', 'streams']);
+const PLACEMENT_SECTIONS = new Set(['placement', 'streams', 'potions']);
 
 /** Special anchors (world.config): placement shares re-mark the anchors; the rest is read live. */
 const SPECIAL_RANGES: Record<string, Range> = {
@@ -570,6 +574,19 @@ const WEATHER_RANGES: Record<string, Record<string, Range>> = {
 };
 
 /** Bounded sliders for render.config.json; counts are capped so a typo cannot freeze the tab. */
+/** The crown at the summit, the same settings for each species. */
+const CROWN_RANGES: Record<string, Range> = {
+  rise: [40, 1000, 10], // px from the last branch to the tip of the trunk
+  skirt: [-400, 800, 10], // px under the last branch where the leaves begin; negative: over it
+  spread: [0, 1200, 10],
+  lean: BAND, // -1 all to the left, 1 all to the right
+  density: [0, 2, 0.05],
+  clumpSize: [20, 300, 1],
+  boughs: [0, 20, 1],
+  boughWidth: [0, 100, 1],
+  dustRise: [-120, 120, 1], // px/s, up; negative: it sinks
+  dustDrift: [-200, 200, 1], // px/s, to the right
+};
 const RENDER_RANGES: Record<string, Record<string, Range>> = {
   display: { resolutionCap: [0.5, 4, 0.25], backdropResolution: [0.25, 1, 0.05] },
   trunk: {
@@ -654,7 +671,7 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
   streamView: { bodyAlpha: ALPHA, bodyLayers: [0, 6, 1], alpha: ALPHA, murkAlpha: ALPHA, haloAlpha: ALPHA, murkHaloAlpha: ALPHA, spacing: [30, 800, 5], headAngle: [0.1, 1.4, 0.01], lanes: [1, 7, 1], laneSpread: ALPHA },
   buffView: { plateAlpha: ALPHA, glowAlpha: ALPHA, glyphScale: [0.2, 1.6, 0.01] },
   hazardView: { rimAlpha: ALPHA, wingAlpha: ALPHA, warnAlpha: ALPHA, warnBand: ALPHA, warnDash: [2, 200, 1], warnGap: [2, 200, 1] },
-  ui: { panelAlpha: ALPHA, edgeAlpha: ALPHA, midAt: ALPHA, lowAt: ALPHA, hurtEdgeAlpha: ALPHA, width: [180, 480, 1], fontSize: [10, 24, 1], smallSize: [9, 20, 1], barHeight: [4, 30, 1], flashTime: [0, 2, 0.05] },
+  ui: { panelAlpha: ALPHA, edgeAlpha: ALPHA, midAt: ALPHA, lowAt: ALPHA, hurtEdgeAlpha: ALPHA, width: [180, 480, 1], fontSize: [10, 24, 1], smallSize: [9, 20, 1], numberSize: [10, 30, 1], headingWeight: [400, 900, 100], barHeight: [4, 30, 1], flashTime: [0, 2, 0.05], gainTime: [0, 5, 0.1] },
   muteButton: { alpha: ALPHA, iconScale: [0.1, 1, 0.01], size: [16, 120, 1], radius: [0, 60, 1] },
   treeDecor: {
     canopyBackAlpha: ALPHA,
@@ -762,6 +779,44 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     pulseSpeed: [0, 5, 0.05],
     pulseAmount: [0, 1, 0.01],
   },
+  crown: {
+    clearance: [0, 300, 5], // px the leaves before the trunk stay over every hold
+    taperFrom: [0, 400, 5],
+    taperCurve: [0.5, 4, 0.05],
+    tipHalfWidth: [0.5, 30, 0.5],
+    biomeMix: ALPHA,
+    rimAlpha: ALPHA,
+    rimFrom: [0, 0.95, 0.01],
+    boughShade: ALPHA,
+    eavesAlpha: ALPHA, // the shadow of the crown on its trunk
+  },
+  crownBanyan: CROWN_RANGES,
+  crownSpiralFir: CROWN_RANGES,
+  crownWindHollow: CROWN_RANGES,
+  crownLight: {
+    glowRadius: [0, 1500, 10],
+    glowAlpha: ALPHA,
+    coreRadius: [0, 800, 10],
+    coreAlpha: ALPHA,
+    bloomAlpha: ALPHA,
+    breath: [0, 0.5, 0.01],
+    breathSpeed: [0, 1, 0.01],
+    shafts: [0, 24, 1],
+    frontShare: ALPHA, // of the shafts, those before the tree
+    shaftWidth: [10, 500, 5],
+    shaftLength: [100, 2400, 10],
+    shaftSpread: [0, 2400, 10],
+    shaftSlant: [-1.5, 1.5, 0.01],
+    shaftAlpha: ALPHA,
+    swaySpeed: [0, 0.5, 0.005],
+    swayAmount: [0, 200, 1],
+    dust: [0, 300, 1],
+    dustSize: [0.5, 24, 0.5],
+    dustAlpha: ALPHA,
+    dustReach: [50, 1500, 10],
+    dustWander: [0, 120, 1],
+    dustTwinkle: ALPHA,
+  },
   progressHud: {
     x: [0, 400, 1],
     top: [0, 600, 1],
@@ -782,7 +837,7 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
     bannerTime: [0.2, 8, 0.1],
     bannerFade: [0, 2, 0.05],
   },
-  results: { backdropAlpha: ALPHA, titleSize: [12, 60, 1], textSize: [10, 36, 1], width: [240, 900, 10], radius: [0, 40, 1] },
+  results: { backdropAlpha: ALPHA, summitBackdropAlpha: ALPHA, summitDelay: [0, 6, 0.1], titleSize: [12, 60, 1], figureSize: [12, 60, 1], textSize: [10, 36, 1], labelSize: [9, 24, 1], width: [240, 900, 10], radius: [0, 40, 1] },
   anchor: {
     radius: [1, 30, 0.5],
     ringRadius: [1, 60, 0.5],
@@ -1076,6 +1131,7 @@ export class DevPanel {
     const f = this.pane.addFolder({ title: '生存 Survival · survival / hazards / buffs.config', expanded: false });
     f.addButton({ title: '補滿血量與力氣 Heal' }).on('click', () => this.hooks.onHeal());
     f.addButton({ title: '受一次傷 Test hit' }).on('click', () => this.hooks.onTestHurt());
+    f.addButton({ title: '喝一瓶回血藥水 Drink potion' }).on('click', () => this.hooks.onDrinkPotion());
     for (const [id, buff] of Object.entries(buffs.kinds)) f.addButton({ title: `給予 ${buff.name}` }).on('click', () => this.hooks.onGiveBuff(id as BuffId));
 
     const ranges: Record<string, Record<string, Range>> = SURVIVAL_RANGES;

@@ -32,17 +32,32 @@ describe('EndlessRecords', () => {
     expect(new EndlessRecords(() => storage).best('calm')).toEqual(record(9000, 6, 150, 1200));
   });
 
-  it('starts a new board for the harder rules: older records stay stored but do not count, the tide choice does', () => {
+  it.each(['v1', 'v2'])('starts a new board for the harder rules: records under %s stay stored but do not count, the tide choice does', (version) => {
     const storage = new MemoryStorage();
-    const old = JSON.stringify({ boards: { calm: record(30000), tide: null }, tide: true });
-    storage.setItem('canopy-strider.endless.v1', old);
+    const key = `canopy-strider.endless.${version}`;
+    const old = JSON.stringify({ boards: { calm: record(30000), tide: record(20000) }, tide: true });
+    storage.setItem(key, old);
     const records = new EndlessRecords(() => storage);
     expect(records.best('calm')).toBeNull();
+    expect(records.best('tide')).toBeNull();
     expect(records.tide).toBe(true);
     records.save('calm', record(500));
-    expect(storage.getItem('canopy-strider.endless.v1')).toBe(old);
+    expect(new EndlessRecords(() => storage).best('calm')).toEqual(record(500));
+    expect(storage.getItem(key)).toBe(old);
     records.setTide(false);
     expect(new EndlessRecords(() => storage).tide).toBe(false);
+    expect(storage.getItem(key)).toBe(old);
+  });
+
+  it('takes the tide choice from the newest older board that has one', () => {
+    const storage = new MemoryStorage();
+    const chose = (version: string, tide: boolean | null) =>
+      storage.setItem(`canopy-strider.endless.${version}`, JSON.stringify({ boards: { calm: null, tide: null }, tide }));
+    chose('v1', true);
+    chose('v2', false);
+    expect(new EndlessRecords(() => storage).tide).toBe(false);
+    chose('v2', null);
+    expect(new EndlessRecords(() => storage).tide).toBe(true);
   });
 
   it('keeps the higher score of two chains as long', () => {

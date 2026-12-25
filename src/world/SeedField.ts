@@ -34,6 +34,11 @@ export interface Box {
   bottom: number;
 }
 
+/** Whether a point lies within `radius` of a box: how everything on the tree is picked up. */
+export function near(box: Box, p: Vec2, radius: number): boolean {
+  return Math.hypot(p.x - clamp(p.x, box.left, box.right), p.y - clamp(p.y, box.top, box.bottom)) <= Math.max(radius, 0);
+}
+
 /** Decorrelates seed placement from the tree, which shares the world seed. */
 const SEED_SALT = 0x5eed;
 
@@ -181,16 +186,8 @@ export class SeedField {
 
   /** Collect every remaining seed within pickupRadius of the box; returns the new ones. */
   collect(box: Box): SeedSpot[] {
-    const got: SeedSpot[] = [];
-    const radius = Math.max(this.settings.pickupRadius, 0);
-    for (const spot of this.spots) {
-      if (this.taken.has(spot.id)) continue;
-      const dx = spot.x - clamp(spot.x, box.left, box.right);
-      const dy = spot.y - clamp(spot.y, box.top, box.bottom);
-      if (dx * dx + dy * dy > radius * radius) continue;
-      this.taken.add(spot.id);
-      got.push(spot);
-    }
+    const got = this.spots.filter((spot) => !this.taken.has(spot.id) && near(box, spot, this.settings.pickupRadius));
+    for (const spot of got) this.taken.add(spot.id);
     return got;
   }
 

@@ -8,7 +8,7 @@
 import type { BuffId, BuffsConfig } from '../config';
 import { clamp } from '../core/MathUtils';
 import { SeededRandom } from '../core/SeededRandom';
-import type { Box } from './SeedField';
+import { near, type Box } from './SeedField';
 import type { TreeData } from './TreeGenerator';
 
 export interface BuffSpot {
@@ -72,8 +72,7 @@ export class BuffField {
 
   /** Take every buff the box touches; returns the new ones. */
   collect(box: Box): BuffSpot[] {
-    const radius = Math.max(this.config.placement.pickupRadius, 0);
-    const got = this.spots.filter((s) => !this.taken.has(s.id) && Math.hypot(s.x - clamp(s.x, box.left, box.right), s.y - clamp(s.y, box.top, box.bottom)) <= radius);
+    const got = this.spots.filter((s) => !this.taken.has(s.id) && near(box, s, this.config.placement.pickupRadius));
     for (const s of got) {
       this.taken.add(s.id);
       this.start(s.kind);

@@ -1,13 +1,12 @@
 /**
  * Health (survival.config.json `health`): hits take from it, with `invulnerable` s of peace after
- * each; standing somewhere unhurt for `restDelay` s slowly heals. Pure state.
+ * each. It never comes back by itself: only healing potions give it back (Potions.ts). Pure state.
  */
 import type { SurvivalConfig } from '../config';
 
 export class Health {
   private amount: number;
   private peace = 0;
-  private sinceHit = Infinity;
 
   constructor(private readonly settings: SurvivalConfig['health']) {
     this.amount = this.max;
@@ -33,7 +32,6 @@ export class Health {
   /** Start the peace after a hit, also one a shield took. */
   protect(): void {
     this.peace = Math.max(this.settings.invulnerable, 0);
-    this.sinceHit = 0;
   }
 
   /** Lose `amount`; returns how much was really lost (0 while protected or dead). */
@@ -45,6 +43,7 @@ export class Health {
     return lost;
   }
 
+  /** Get `amount` back; returns how much was really missing (0 when dead: too late). */
   heal(amount: number): number {
     if (this.dead) return 0;
     const before = this.value;
@@ -52,15 +51,12 @@ export class Health {
     return this.amount - before;
   }
 
-  tick(dt: number, resting: boolean): void {
+  tick(dt: number): void {
     this.peace = Math.max(this.peace - dt, 0);
-    this.sinceHit += dt;
-    if (resting && this.sinceHit >= this.settings.restDelay) this.heal(this.settings.restHeal * dt);
   }
 
   reset(): void {
     this.amount = this.max;
     this.peace = 0;
-    this.sinceHit = Infinity;
   }
 }

@@ -1,6 +1,6 @@
 /**
- * Staying alive on the way up: health, the miasma, hazards, air streams and buffs, put together
- * with the climber (survival, hazards and buffs.config.json).
+ * Staying alive on the way up: health and potions, the miasma, hazards, air streams and buffs, put
+ * together with the climber (survival, hazards and buffs.config.json).
  *
  * Each fixed step main.ts calls `prepare` before the player moves (what the world does to them:
  * PlayerMods) and `step` after it (what they touched). Every moment is published on the bus;
@@ -17,6 +17,7 @@ import { difficultyAt, type ClimbMode } from './Difficulty';
 import { HazardField, placeHazards, type HazardEvent, type HazardSpot } from './Hazards';
 import { Health } from './Health';
 import { KillPlane } from './KillPlane';
+import { PotionField, placePotions, type PotionSpot } from './Potions';
 import { SeedField } from './SeedField';
 import type { TreeData } from './TreeGenerator';
 
@@ -50,6 +51,7 @@ export interface SurvivalWorld {
 interface Planted {
   streams: AirStream[];
   buffs: BuffSpot[];
+  potions: PotionSpot[];
   hazards: HazardSpot[];
 }
 
@@ -63,11 +65,14 @@ export class SurvivalSystem {
   readonly plane: KillPlane;
   readonly hazards: HazardField;
   readonly buffs: BuffField;
+  readonly potions: PotionField;
   streams: readonly AirStream[] = [];
   /** The air stream around the climber, if any. */
   stream: StreamHit | null = null;
   /** In a tree hollow. */
   resting = false;
+  /** A potion is in reach, but the climber is in full health and leaves it standing. */
+  spare = false;
   private readonly planted = new Map<number, Planted>();
   private facing = 0;
 
@@ -79,6 +84,7 @@ export class SurvivalSystem {
     this.plane = new KillPlane(settings.survival.killPlane);
     this.hazards = new HazardField(settings.hazards);
     this.buffs = new BuffField(settings.buffs);
+    this.potions = new PotionField(settings.survival.potions);
   }
 
   /** The stretches of the tree in play; new ones are filled, gone ones forgotten. `fresh` fills all of them again. */
@@ -88,17 +94,25 @@ export class SurvivalSystem {
     for (const index of this.planted.keys()) if (fresh || !keep.has(index)) this.planted.delete(index);
     for (const { index, tree, species, from, to, seed } of stretches) {
       if (this.planted.has(index)) continue;
+      // Nothing to drink on the last stretch to a summit; an endless chunk has none.
+      const drinks = mode === 'classic' ? to - Math.max(survival.potions.summitClearance, 0) : to;
       const own = <T extends { id: number }>(list: T[]) => list.map((x) => ({ ...x, id: x.id + index * ID_STRIDE }));
+      const finds = placeBuffs(tree, buffs, from, to, seed, classic);
       this.planted.set(index, {
         streams: own(placeStreams(tree, survival.streams, from, to, seed)),
-        buffs: own(placeBuffs(tree, buffs, from, to, seed, classic)),
+        buffs: own(finds),
+        potions: own(placePotions(tree, survival.potions, from, drinks, seed, finds)),
         hazards: own(placeHazards(tree, hazards, species, from, to, seed, (a) => difficultyAt(a, mode, survival.difficulty).hazards)),
       });
     }
-    if (fresh) this.buffs.replant();
+    if (fresh) {
+      this.buffs.replant();
+      this.potions.reset();
+    }
     const all = [...this.planted.values()];
     this.streams = all.flatMap((p) => p.streams);
     this.buffs.spots = all.flatMap((p) => p.buffs);
+    this.potions.spots = all.flatMap((p) => p.potions);
     this.hazards.setSpots(all.flatMap((p) => p.hazards));
   }
 
@@ -108,6 +122,7 @@ export class SurvivalSystem {
     this.plane.reset();
     this.hazards.reset();
     this.buffs.reset();
+    this.potions.reset();
     this.forget();
   }
 
@@ -116,6 +131,7 @@ export class SurvivalSystem {
     this.hazards.forget();
     this.stream = null;
     this.resting = false;
+    this.spare = false;
     this.facing = 0;
   }
 
@@ -147,19 +163,24 @@ export class SurvivalSystem {
     m.aimAssist = this.buffs.has('longHook') ? buffs.kinds.longHook.assist : 1;
   }
 
-  /** After the player's step: pick up, get hurt, and let the miasma rise. */
+  /** After the player's step: pick up, drink, get hurt, and let the miasma rise. */
   step(dt: number, player: PlayerEntity, world: SurvivalWorld): void {
     const { body, state } = player;
     const altitude = world.tree.groundY - body.pos.y;
     for (const id of this.buffs.tick(dt)) this.events.emit('buff:end', { id });
     const box = SeedField.sweep(body.prevPos, body.pos, world.body.width, world.body.height);
     for (const spot of this.buffs.collect(box)) this.gain(spot.kind, player, spot.x, spot.y);
+    this.spare = false;
+    for (const { id, x, y } of this.potions.within(box)) {
+      if (this.drink(x, y)) this.potions.take(id);
+      else if (this.health.value >= this.health.max) this.spare = true;
+    }
 
     if (this.facing !== 0 && body.facing !== this.facing) this.report(this.hazards.turn(), player, world);
     this.facing = body.facing;
     this.report(this.hazards.step(dt, { box, x: body.pos.x, y: body.pos.y, dashing: state === 'dashing', safe: this.health.protected }), player, world);
 
-    this.health.tick(dt, this.resting || state === 'grounded');
+    this.health.tick(dt);
     if (world.running) this.plane.update(dt, altitude, world.mode, (over) => layerAbove(world.tree, over));
   }
 
@@ -170,9 +191,16 @@ export class SurvivalSystem {
       const flask = this.settings.buffs.kinds.dewFlask;
       player.stamina?.refill(Infinity);
       player.energy.charge(flask.energy);
-      this.health.heal(flask.heal);
     }
     this.events.emit('buff:gain', { id, index: buffIds(this.settings.buffs).indexOf(id), x, y });
+  }
+
+  /** Drink a potion that stood at (x, y); false when it would do nothing: in full health, or too late. */
+  drink(x: number, y: number): boolean {
+    const amount = this.health.heal(this.settings.survival.potions.heal);
+    if (amount <= 0) return false;
+    this.events.emit('potion:drink', { x, y, amount, share: amount / this.health.max });
+    return true;
   }
 
   /**
