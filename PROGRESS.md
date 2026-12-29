@@ -27,6 +27,11 @@
 - **測試**：`tests/scripts/repoSync.test.ts`、`syncReport.test.ts`，用真的 git 倉庫模擬兩台電腦。每一條停下來的規則都先看過測試失敗，才確定測試抓得到。
 - **實際跑過**：在兩份試驗用的複本之間走完「那台 push → 這台更新」；背景檢查也由工作排程器自己觸發過一次，沒有跳視窗，有跳通知，停用後沒有留下項目。
 
+**README.md 與 LICENSE**（MIT License，2026，Brian950626）
+- README 寫了遊戲簡介、操作、本機啟動、除錯面板、測試與建構指令、兩台電腦同步，並註明 7 張草稿不在倉庫裡、風流分數的獎勵還沒定案。
+- 裡面的操作、面板用法和網址參數，都在開發版和正式版實際核對過，0 錯誤、0 警告。
+- Node.js 要 22.12 以上：這是測試工具 vitest 5 的要求。`docs/SYNC.md` 原本寫 22.6，已改成一致。
+
 **.gitignore** 補上 `sync-reports/`、`.env`、`*.tmp`、`*.bak`、`Thumbs.db`、`desktop.ini`、`.claude/settings.local.json`。`.playwright-mcp/`、`dist/`、`node_modules/`、`assets-original/` 原本就有。原圖和草稿放在專案外，不會進 git。
 
 **保留，還沒放進專案的**（在專案外的「TREE CLIMB 待驗收草稿」，每張的問題和處理方式見那裡的 `清單.md`）

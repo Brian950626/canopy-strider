@@ -59,7 +59,7 @@
 
 ## 4. 第一次在另一台電腦設定
 
-需要先安裝 Git 和 Node.js 22.6 以上。
+需要先安裝 Git 和 Node.js 22.12 以上的 LTS 版本。
 
 ```powershell
 git clone https://github.com/Brian950626/canopy-strider.git
