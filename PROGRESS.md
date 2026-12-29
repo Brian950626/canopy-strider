@@ -14,6 +14,32 @@
 
 ---
 
+## GitHub 公開倉庫與兩台電腦同步（2026-12-29）
+
+### [已完成]
+**公開倉庫** <https://github.com/Brian950626/canopy-strider>，`origin` 指向它，分支是 `master`。不會自動 push，要推的時候自己執行 `git push`。
+- 公開前查過整個歷史：沒有金鑰、密碼、本機路徑，也沒有大型檔案（最大的一張圖 348 KB，全部 5.1 MB）。作者信箱是原本就公開在 GitHub 個人頁上的那一個。
+
+**同步檢查**，步驟和結果的意思寫在 `docs/SYNC.md`
+- `npm run sync`：抓取、比對、存報告，安全時才更新。`npm run sync:check`：只比對。`npm run sync:on`／`sync:off`：啟用／停用 Windows 工作排程器的背景檢查，預設是關的。
+- 檔案：`scripts/repoSync.ts`（git 和更新條件）、`scripts/syncReport.ts`（報告文字）、`scripts/sync-repo.ts`（指令入口）、`scripts/sync-schedule.ts`（背景檢查的開關）、`scripts/windows.ts`（通知和工作排程器）。沒有加任何套件。
+- **只有直接往前更新**。遇到這些情況都會停下來說明，檔案不動：工作區有改動（包括沒加進 git 的新檔案）、兩邊都有新提交、合併或 rebase 做到一半、不在 master 分支、要更新的檔案正被其他程式使用、git 有任何一個問題答不出來。被忽略的同名檔案也不會被蓋掉。
+- **測試**：`tests/scripts/repoSync.test.ts`、`syncReport.test.ts`，用真的 git 倉庫模擬兩台電腦。每一條停下來的規則都先看過測試失敗，才確定測試抓得到。
+- **實際跑過**：在兩份試驗用的複本之間走完「那台 push → 這台更新」；背景檢查也由工作排程器自己觸發過一次，沒有跳視窗，有跳通知，停用後沒有留下項目。
+
+**.gitignore** 補上 `sync-reports/`、`.env`、`*.tmp`、`*.bak`、`Thumbs.db`、`desktop.ini`、`.claude/settings.local.json`。`.playwright-mcp/`、`dist/`、`node_modules/`、`assets-original/` 原本就有。原圖和草稿放在專案外，不會進 git。
+
+**保留，還沒放進專案的**（在專案外的「TREE CLIMB 待驗收草稿」，每張的問題和處理方式見那裡的 `清單.md`）
+- 7 張草稿：空心木木紋、千尋杉針葉、琥珀林光霧、雲海雲紗、三種樹的遠景剪影。都可用，都還沒處理，缺圖時由程式畫。
+
+### [待驗證]
+- 在另一台電腦照 `docs/SYNC.md` 第 4 節設定一次，實際走一輪「那台改 → push → 這台 `npm run sync`」。
+
+### [下一步]
+- 空心木的木紋 `species/wind-hollow/trunk`：照舊一次一張，放進去後三種樹的樹皮就齊了。
+
+---
+
 ## 雲海的中景（2026-12-26，12/29 已確認並提交到本機 master）
 
 ### [已完成]
@@ -39,7 +65,7 @@
 - 沒有待確認的項目。12/29 提交前又在遊戲裡看過六個高度（6600～8900）：錨點和葵都清楚，和雲杉的過渡（約 6500～7450）是慢慢換過去的；把接縫放在畫面正中央也看不出來。
 
 ### [下一步]
-- 剩 7 張草稿，都可用。照舊一次一張，建議下一張是空心木的木紋 `species/wind-hollow/trunk`：放進去後，三種樹的樹皮就齊了。
+- 見最新一節的「下一步」。
 
 ---
 

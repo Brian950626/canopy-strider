@@ -6,3 +6,11 @@ coverage/
 .vite/
 .playwright-mcp/
 assets-original/
+sync-reports/
+.env
+.env.*
+*.tmp
+*.bak
+Thumbs.db
+desktop.ini
+.claude/settings.local.json

@@ -14,7 +14,11 @@
     "typecheck": "tsc --noEmit",
     "slice": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/slice-sheet.ts",
     "assets:check": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/check-assets.ts",
-    "assets:optimize": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/optimize-assets.ts"
+    "assets:optimize": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/optimize-assets.ts",
+    "sync": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/sync-repo.ts",
+    "sync:check": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/sync-repo.ts --check",
+    "sync:on": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/sync-schedule.ts on",
+    "sync:off": "node --experimental-strip-types --disable-warning=ExperimentalWarning scripts/sync-schedule.ts off"
   },
   "dependencies": {
     "pixi.js": "^8.24.0",
