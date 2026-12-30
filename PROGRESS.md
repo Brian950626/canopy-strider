@@ -14,6 +14,34 @@
 
 ---
 
+## 網頁版：推送後自動部署到 GitHub Pages（2026-12-31）
+
+### [已完成]
+**線上遊玩** <https://brian950626.github.io/canopy-strider/>。要先啟用 GitHub Pages 才打得開，步驟見下面的 [待驗證]。
+
+**自動部署** `.github/workflows/deploy.yml`
+- 每次 push 到 `master` 就會執行，也可以在 GitHub 的 Actions 頁面手動執行。
+- 步驟：Node.js 26（專案需要 22.12 以上）、`npm ci`、`npm run typecheck`、`npm run build`（會先檢查圖檔），再把 `dist/` 部署到 GitHub Pages。任何一步失敗就不部署，線上維持原本的版本。
+
+**子路徑** `vite.config.ts`
+- 建構和 `npm run preview` 的 `base` 是 `/canopy-strider/`（`PAGES_BASE`），`npm run dev` 和測試維持 `/`。倉庫改名時要一起改。
+- 遊戲程式沒有改：圖片網址本來就由 `BASE_URL` 組成（`src/assets/AssetManifest.ts`），WebGPU 或 WebGL2 由 PixiJS 自己選，跟網址無關。
+
+**README.md** 加上線上遊玩的網址和 GitHub Pages 的啟用步驟，並更正 `npm run preview` 的網址。
+
+**驗證**：`npm run assets:check` 使用中 34、缺圖 7、共 3039 KB、全部符合。79 個檔案、1215 個測試通過，tsc 乾淨，`npm run build` 成功，建構出來的檔案裡沒有本機路徑、localhost 或 source map。瀏覽器實測（Playwright）用一個行為和 GitHub Pages 一樣的本機伺服器，只有 `/canopy-strider/` 底下有檔案，其他一律 404：一般與無盡模式（WebGPU），加上拿掉 WebGPU 的一般模式（WebGL2），34 張圖都有載入，沒有 404，0 錯誤、0 警告。
+
+**Antigravity 參與了 0 次**：改動很小，不需要派工。
+
+### [待驗證]
+- **啟用 GitHub Pages**（只要做一次）：倉庫的 Settings → Pages → Source 選 GitHub Actions，再到 Actions → Deploy to GitHub Pages → Run workflow 手動跑一次。
+- 跑完後打開線上的網址，確認畫面正常、圖片都有出來。
+
+### [下一步]
+- 空心木的木紋 `species/wind-hollow/trunk`：照舊一次一張，放進去後三種樹的樹皮就齊了。
+
+---
+
 ## GitHub 公開倉庫與兩台電腦同步（2026-12-29）
 
 ### [已完成]
@@ -41,7 +69,7 @@
 - 在另一台電腦照 `docs/SYNC.md` 第 4 節設定一次，實際走一輪「那台改 → push → 這台 `npm run sync`」。
 
 ### [下一步]
-- 空心木的木紋 `species/wind-hollow/trunk`：照舊一次一張，放進去後三種樹的樹皮就齊了。
+- 見最新一節的「下一步」。
 
 ---
 

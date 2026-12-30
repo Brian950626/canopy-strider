@@ -4,6 +4,10 @@
 
 *A 2.5D vertical climbing action game for the browser: swing on vines, glide on the wind, and climb from a dark swamp to a treetop above the clouds.*
 
+**線上遊玩：<https://brian950626.github.io/canopy-strider/>**
+
+用電腦的瀏覽器打開就能玩，不用安裝，需要鍵盤和滑鼠。網址後面加上 `?mode=endless` 會直接進入無盡模式。
+
 - **經典模式**：爬到樹頂就完成。有古榕、螺旋千尋杉、風洞巨木三種樹，枝條和地形各不相同。
 - **無盡模式**：樹會一直往上長，越高越難。最高海拔、最長連段等紀錄存在瀏覽器裡。
 - **四個高度帶**：根部沼澤、琥珀瀑布林、迷霧風暴雲杉、雲海日出之巔，天氣也跟著變。
@@ -57,7 +61,19 @@ npm run dev
 | `npm run test` | 執行全部測試 |
 | `npm run assets:check` | 檢查圖檔的檔名、尺寸、透明度、接縫和大小；缺圖不算錯 |
 | `npm run build` | 依序做圖檔檢查、型別檢查，再建構到 `dist/` |
-| `npm run preview` | 在本機看建構好的版本 |
+| `npm run preview` | 在本機看建構好的版本：<http://localhost:4173/canopy-strider/> |
+
+## 網頁版自動部署
+
+每次 push 到 `master`，GitHub 就會自動檢查型別、建構，再更新線上的版本。流程寫在 [.github/workflows/deploy.yml](.github/workflows/deploy.yml)；任何一步失敗就不會更新，線上維持原本的版本。
+
+**第一次要先啟用 GitHub Pages**，只要做一次：
+
+1. 在 GitHub 打開這個倉庫的 **Settings → Pages**。
+2. 在 **Build and deployment** 的 **Source** 選 **GitHub Actions**。
+3. 到 **Actions → Deploy to GitHub Pages**，按 **Run workflow**，分支選 `master`。跑完後就能打開上面的網址。
+
+網頁版放在子路徑 `/canopy-strider/`，由 `vite.config.ts` 的 `PAGES_BASE` 決定，倉庫改名時要一起改。`npm run dev` 不受影響，仍然是 <http://localhost:5173>。
 
 ## 跨裝置同步
 
