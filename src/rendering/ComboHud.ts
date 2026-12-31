@@ -127,12 +127,12 @@ export class ComboHud {
     this.feedback.reset();
   }
 
-  /** `dt` in real seconds (the HUD keeps moving during hitstop). */
-  render(r: ComboReading, screenW: number, dt: number): void {
+  /** `dt` in real seconds (the HUD keeps moving during hitstop); `at`: its middle and upper edge on a touch screen. */
+  render(r: ComboReading, screenW: number, dt: number, at: { x: number; y: number } = { x: screenW / 2, y: this.style.y }): void {
     const s = this.style;
     const fb = this.feedback;
     fb.step(dt);
-    const cx = screenW / 2 + Math.sin(fb.shake * 40) * fb.shake * Math.max(s.shake, 0);
+    const cx = at.x + Math.sin(fb.shake * 40) * fb.shake * Math.max(s.shake, 0);
     const running = r.links >= Math.max(r.minLinks, 1);
     const text = comboText(r);
     const hot = r.multiplier >= s.hotMultiplier;
@@ -144,10 +144,10 @@ export class ComboHud {
       this.title.text = text.title;
       this.title.style.fill = hot ? s.hotColor : s.multiplierColor;
       this.title.scale.set(1 + Math.max(s.popScale, 0) * fb.pop);
-      this.title.position.set(cx, s.y);
+      this.title.position.set(cx, at.y);
       this.detail.text = text.detail;
       this.detail.alpha = 1;
-      const barY = s.y + s.fontSize + s.barGap;
+      const barY = at.y + s.fontSize + s.barGap;
       this.detail.position.set(cx, barY + s.barHeight + s.barGap);
       const w = Math.max(s.barWidth, 0);
       g.roundRect(cx - w / 2, barY, w, s.barHeight, s.barHeight / 2).fill({ color: parseHex(s.trackColor), alpha: s.trackAlpha });
@@ -156,7 +156,7 @@ export class ComboHud {
     } else if (r.total > 0) {
       this.detail.text = `風流 ${r.total}`;
       this.detail.alpha = s.totalAlpha;
-      this.detail.position.set(screenW / 2, s.y);
+      this.detail.position.set(at.x, at.y);
     }
 
     const m = fb.message;
@@ -165,7 +165,7 @@ export class ComboHud {
       this.note.text = m.text;
       this.note.style.fill = m.color;
       this.note.alpha = fb.messageAlpha;
-      this.note.position.set(cx, s.y + (running ? s.fontSize * 2.6 : s.fontSize));
+      this.note.position.set(cx, at.y + (running ? s.fontSize * 2.6 : s.fontSize));
     }
   }
 }

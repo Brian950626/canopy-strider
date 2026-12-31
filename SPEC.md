@@ -36,16 +36,19 @@
 │   ├── abilities.config.json    # 衝刺冷卻、滑翔升力係數、種子解鎖條件
 │   ├── survival.config.json     # 血量、回血藥水、力氣、瘴氣下邊界、氣流帶、難度曲線
 │   ├── hazards.config.json      # 怪物與危害，各樹種的組合權重
-│   └── buffs.config.json        # 五種 Buff 的效果、時間、出現高度
+│   ├── buffs.config.json        # 五種 Buff 的效果、時間、出現高度
+│   └── touch.config.json        # 觸控：搖桿死區、按鍵大小與位置、鏡頭拉遠、自動瞄準
 ├── core/
 │   ├── GameLoop.ts              # 固定步長物理更新與變動步長渲染分離迴圈
 │   ├── EventBus.ts              # 系統間解耦事件匯流排（觸發震動、音效、粒子）
-│   └── InputManager.ts          # 支援鍵盤/滑鼠/手把，內建 Input Buffering 佇列
+│   ├── InputManager.ts          # 支援鍵盤/滑鼠/手把，內建 Input Buffering 佇列
+│   └── TouchControls.ts         # 每根手指在做什麼：搖桿與按鍵轉成 InputManager 的動作（純計算）
 ├── entities/
 │   └── player/
 │       ├── PlayerEntity.ts      # 玩家物理本體與渲染容器
 │       ├── PlayerStateMachine.ts# 有限狀態機管理器
 │       ├── Stamina.ts           # 力氣：抓握、滑翔、衝刺消耗，落腳回復
+│       ├── AutoAim.ts           # 觸控的「藤蔓」鍵該鉤哪個枝條（純計算）
 │       └── states/              # 獨立狀態檔案
 │           ├── GroundedState.ts
 │           ├── AirborneState.ts
@@ -71,6 +74,8 @@
 │   ├── JuicyEffects.ts          # 頓幀 (Hitstop)、螢幕微震動、殘影拖尾、擠壓拉伸
 │   └── shaders/                 # 自訂 PixiJS v8 着色器（風吹樹葉擺動、水面反光）
 ├── ui/                          # HTML 介面：狀態面板、結算、主題（木牌、鍵帽、三種字體、等寬數字）
+│   ├── TouchLayer.ts / TouchLayout.ts # 觸控搖桿與按鍵；依螢幕大小、方向與安全區域排版（純計算）
+│   └── PauseOverlay.ts / tap.ts # 觸控模式的暫停頁；手指點按鈕的判定
 ├── audio/
 │   └── SoundSynthesizer.ts      # Web Audio API 動態風速音量與互動音效合成
 └── debug/

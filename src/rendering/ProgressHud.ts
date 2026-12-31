@@ -47,6 +47,12 @@ export function bandEdge(i: number, top: number, bottom: number): number {
   return Math.round(bottom - ((bottom - top) * i) / HUD_BANDS);
 }
 
+/** Where the altitude bar goes instead of its place in the config (touch controls). */
+export interface BarPlace {
+  x: number;
+  bottom: number;
+}
+
 export interface HudReading {
   altitude: number;
   bestAltitude: number;
@@ -55,6 +61,9 @@ export interface HudReading {
   isCollected: (id: number) => boolean;
   /** Screen y the bar keeps under: the HUD panel's lower edge. */
   below?: number;
+  bar?: BarPlace;
+  /** Where the banner goes instead: its middle, and the width it has to fit in. */
+  banner?: { x: number; y: number; width: number };
   /** HUD_BANDS biome colours, bottom to top (cached by the caller; see hudBandAltitude). */
   bandColors: readonly number[];
   /** Endless mode: EndlessHud draws the bar. */
@@ -105,14 +114,14 @@ export class ProgressHud {
   render(r: HudReading, screenW: number, screenH: number, dt: number): void {
     this.bands.visible = this.bar.visible = !r.endless;
     if (!r.endless) this.drawBar(r, screenH);
-    this.updateBanner(screenW, screenH, dt);
+    this.updateBanner(r.banner, screenW, screenH, dt);
   }
 
   private drawBar(r: HudReading, screenH: number): void {
     const s = this.style;
     const top = Math.max(s.top, r.below ?? 0);
-    const bottom = Math.max(top + 1, screenH - s.bottomMargin);
-    const x = s.x;
+    const bottom = Math.max(top + 1, r.bar?.bottom ?? screenH - s.bottomMargin);
+    const x = r.bar?.x ?? s.x;
     const key = `${x}|${top}|${bottom}|${s.width}|${s.cornerRadius}|${s.trackColor}|${s.trackAlpha}|${s.bandAlpha}`;
     if (key !== this.bandsKey || r.bandColors !== this.bandsColors) {
       this.bandsKey = key;
@@ -148,7 +157,7 @@ export class ProgressHud {
     this.banner.alpha = 0;
   }
 
-  private updateBanner(screenW: number, screenH: number, dt: number): void {
+  private updateBanner(place: HudReading['banner'], screenW: number, screenH: number, dt: number): void {
     const s = this.style;
     this.bannerAge += dt;
     if (this.bannerAge >= s.bannerTime && this.queue.length > 0) {
@@ -158,6 +167,12 @@ export class ProgressHud {
     const fade = Math.max(s.bannerFade, 1e-3);
     const age = this.bannerAge;
     this.banner.alpha = age >= s.bannerTime ? 0 : clamp(Math.min(age / fade, (s.bannerTime - age) / fade), 0, 1);
-    this.banner.position.set(screenW / 2, screenH * s.bannerY);
+    this.banner.scale.set(1);
+    if (!place) {
+      this.banner.position.set(screenW / 2, screenH * s.bannerY);
+    } else if (this.banner.alpha > 0) {
+      this.banner.scale.set(Math.min(place.width / Math.max(this.banner.width, 1), 1));
+      this.banner.position.set(place.x, place.y);
+    }
   }
 }

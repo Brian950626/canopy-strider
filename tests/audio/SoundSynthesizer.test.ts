@@ -335,6 +335,20 @@ function fakeContext(state: AudioContextState) {
 }
 
 describe('SoundSynthesizer with a Web Audio context', () => {
+  it('asks the browser to go on after it held the sound, also when a phone call did (iOS: interrupted)', () => {
+    for (const held of ['suspended', 'interrupted'] as const) {
+      const fake = fakeContext(held);
+      let asked = 0;
+      fake.ctx.resume = () => Promise.resolve(void asked++);
+      const synth = new SoundSynthesizer(makeConfig(), () => fake.ctx);
+      synth.unlock();
+      expect(asked, held).toBe(1);
+      fake.setState('running');
+      synth.unlock();
+      expect(asked, held).toBe(1);
+    }
+  });
+
   it('plays nothing while the context is still suspended, then plays once it runs', () => {
     const fake = fakeContext('suspended');
     const synth = new SoundSynthesizer(makeConfig(), () => fake.ctx);

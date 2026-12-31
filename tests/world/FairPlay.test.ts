@@ -54,3 +54,15 @@ describe('gameplaySignature', () => {
     expect(c).toEqual(createConfig());
   });
 });
+
+describe('gameplaySignature with touch controls', () => {
+  it('counts a run by touch as fair: they change how one plays, not the rules', () => {
+    const same = after((c) => {
+      c.touch.mode = 'on';
+      c.touch.stick.deadZone = 0.1;
+      c.touch.view.width = 900;
+      c.touch.aim.lean = 1;
+    });
+    expect(same).toBe(shipped);
+  });
+});

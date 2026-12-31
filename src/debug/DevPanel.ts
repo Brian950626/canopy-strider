@@ -117,6 +117,8 @@ export interface DevPanelHooks {
   onSurvivalPlacement(): void;
   /** Load every picture again and check it. */
   onReloadPictures(): void;
+  /** Touch controls switched on or off, or their numbers changed. */
+  onTouchChanged(): void;
 }
 
 type Range = readonly [min: number, max: number, step?: number];
@@ -873,6 +875,17 @@ const RENDER_RANGES: Record<string, Record<string, Range>> = {
   },
 };
 
+/** Touch controls (touch.config.json): sizes in px on the glass, the view in px of the world. */
+const TOUCH_RANGES = {
+  /** Shares of the stick's radius; slopes: how steep a push must be to count as sideways, or as up and down. */
+  stick: { radius: [30, 120, 1], knob: [8, 60, 1], deadZone: ALPHA, verticalDeadZone: ALPHA, horizontalSlope: [0, 3, 0.05], verticalSlope: [0, 3, 0.05] },
+  size: { shortSide: [200, 1000, 10], min: [0.5, 1.5, 0.05], max: [0.5, 2.5, 0.05], jump: [22, 80, 1], vine: [22, 80, 1], dash: [22, 80, 1], corner: [16, 50, 1], gap: [0, 60, 1], edge: [0, 80, 1], stickEdge: [0, 120, 1], zonePad: [0, 160, 1], lift: [0, 200, 1] },
+  view: { width: [200, 2000, 10], height: [200, 2000, 10], minZoom: [0.2, 1, 0.01] },
+  aim: { lean: [0, 3, 0.05], facingLean: [0, 2, 0.05], far: [0, 2, 0.05], hidden: [0, 3, 0.05], keep: ALPHA, repeat: [0, 3, 0.05] },
+  hud: { scale: [0.5, 1, 0.01], fullSide: [200, 1200, 10], edge: [0, 60, 1], gap: [0, 60, 1], barX: [0, 60, 1], barBottom: [0, 200, 1], comboTop: [0, 200, 1], comboRoom: [0, 240, 1], comboHalf: [20, 300, 1], bannerRoom: [0, 120, 1] },
+  look: { alpha: ALPHA, heldAlpha: ALPHA, stickAlpha: ALPHA, iconScale: ALPHA, labelSize: [8, 24, 0.5], guardTime: [0, 2, 0.05] },
+} satisfies Record<string, Record<string, Range>>;
+
 export class DevPanel {
   private readonly pane: Pane;
   /** The active archetype's trunk / branches / decor folder (Tree folder). */
@@ -889,7 +902,8 @@ export class DevPanel {
     // the page: focusing a control below the fold would otherwise scroll the game canvas away.
     const wrapper = this.pane.element.parentElement;
     // Above the results screen, so debug tools stay usable while it is open.
-    if (wrapper) Object.assign(wrapper.style, { position: 'fixed', maxHeight: 'calc(100vh - 16px)', overflowY: 'auto', zIndex: '20' });
+    if (wrapper) Object.assign(wrapper.style, { position: 'fixed', maxHeight: 'calc(100vh - 16px)', overflowY: 'auto', zIndex: '20', touchAction: 'pan-y' });
+    if (wrapper) wrapper.style.maxHeight = 'calc(100dvh - 16px)'; // clear of a phone browser's bars; an older browser keeps the line above
     this.setHidden(!DevPanel.requestedByUrl());
 
     this.buildStats();
@@ -897,6 +911,7 @@ export class DevPanel {
     this.buildFeel();
     this.buildLoop();
     this.buildCamera();
+    this.buildTouch();
     this.buildPlayer();
     this.buildSwing();
     this.buildGlide();
@@ -1040,6 +1055,15 @@ export class DevPanel {
       'change',
       (ev) => this.hooks.onJumpAltitude(ev.value),
     );
+  }
+
+  /** A phone shows them by itself; here by hand, to try them with the mouse. */
+  private buildTouch(): void {
+    const { touch } = this.config;
+    const onTouch = () => this.hooks.onTouchChanged();
+    const f = this.pane.addFolder({ title: '觸控 Touch · touch.config', expanded: false });
+    f.addBinding(touch, 'mode', { label: '觸控模式', options: { '自動（看裝置）': 'auto', '開 on': 'on', '關 off': 'off' } }).on('change', onTouch);
+    for (const name of ['stick', 'size', 'view', 'aim', 'hud', 'look'] as const) bindValues(f.addFolder({ title: name, expanded: false }), touch[name], TOUCH_RANGES[name], onTouch);
   }
 
   private buildTree(): void {

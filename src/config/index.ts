@@ -17,6 +17,7 @@ import assetsJson from './assets.config.json';
 import survivalJson from './survival.config.json';
 import hazardsJson from './hazards.config.json';
 import buffsJson from './buffs.config.json';
+import touchJson from './touch.config.json';
 
 export type PhysicsConfig = typeof physicsJson;
 export type LoopConfig = PhysicsConfig['loop'];
@@ -67,6 +68,8 @@ export type HazardKind = keyof HazardsConfig['species']['banyan'];
 export type BuffsConfig = typeof buffsJson;
 export type BuffId = keyof BuffsConfig['kinds'];
 
+export type TouchConfig = typeof touchJson;
+
 type AssetsJson = typeof assetsJson;
 /** Biomes with picture slots (assets.config.json); the same ids as biomes.config.json. */
 export type BiomeId = keyof AssetsJson['biomes'];
@@ -96,6 +99,7 @@ export interface GameConfig {
   survival: SurvivalConfig;
   hazards: HazardsConfig;
   buffs: BuffsConfig;
+  touch: TouchConfig;
 }
 
 /** Which JSON file each top-level GameConfig key comes from (used by "Export config JSON"). */
@@ -111,6 +115,7 @@ export const CONFIG_FILES: Record<keyof GameConfig, string> = {
   survival: 'src/config/survival.config.json',
   hazards: 'src/config/hazards.config.json',
   buffs: 'src/config/buffs.config.json',
+  touch: 'src/config/touch.config.json',
 };
 
 export function createConfig(): GameConfig {
@@ -126,6 +131,7 @@ export function createConfig(): GameConfig {
     survival: survivalJson,
     hazards: hazardsJson,
     buffs: buffsJson,
+    touch: touchJson,
   });
 }
 

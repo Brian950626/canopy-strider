@@ -220,7 +220,8 @@ export class SoundSynthesizer {
 
   /**
    * Lazily create the AudioContext (after a user gesture), build the persistent master
-   * and wind graph once, and resume if suspended. Safe no-op when audio is unavailable.
+   * and wind graph once, and resume if suspended (or, on iOS, interrupted by a call). Safe no-op when
+   * audio is unavailable.
    */
   unlock(): void {
     if (!this.ctx) {
@@ -229,7 +230,7 @@ export class SoundSynthesizer {
       this.ctx = ctx;
       this.buildGraph(ctx);
     }
-    if (this.ctx.state === 'suspended') {
+    if (this.ctx.state === 'suspended' || this.ctx.state === 'interrupted') {
       void this.ctx.resume().catch(() => {});
     }
   }

@@ -14,6 +14,7 @@ import { formatTime, seedCounter } from '../rendering/ProgressHud';
 import { iconElement, type IconId } from './icons';
 import { typeset } from './Numerals';
 import { keycap } from './theme';
+import type { HudPlaces, TouchLayout } from './TouchLayout';
 
 export interface HudState {
   hp: { value: number; max: number };
@@ -133,6 +134,10 @@ interface MeterView {
 }
 
 export class HudPanel {
+  /** On a touch screen: where the panel and the chips go; null: their places in the config. */
+  place: TouchLayout['panel'] | null = null;
+  chipPlace: HudPlaces['chips'] | null = null;
+
   private readonly root = element('div', 'cs-hud');
   private readonly chipBox = element('div', 'cs-chips');
   private readonly hints = element('div', 'cs-hints');
@@ -197,7 +202,7 @@ export class HudPanel {
 
   /** Screen y under the panel, for what stands below it. */
   get bottom(): number {
-    return this.style.top + this.height;
+    return this.place ? this.place.y + this.height * this.place.scale : this.style.top + this.height;
   }
 
   toggleHints(): void {
@@ -234,11 +239,28 @@ export class HudPanel {
     this.drawRow(2, s.below, '', s.belowWarn);
     this.drawChips(view.chips);
     text(this.alert, [this.meters.hp.gained > 0 ? this.news : '', hudAlert(s, u)].filter(Boolean).join('，'));
-    style(this.chipBox, 'top', `${Math.round(this.bottom + 10)}px`);
+    this.arrange();
 
     this.hurt *= Math.exp(-4 * dt);
     const danger = view.hp.low ? 0.45 * (1 - view.hp.share / Math.max(u.lowAt, 1e-3)) + 0.25 : 0;
     style(this.edge, 'opacity', (clamp(Math.max(this.hurt, danger), 0, 1) * clamp(u.hurtEdgeAlpha, 0, 1)).toFixed(2));
+  }
+
+  /** An empty value gives a style back to the style sheet. */
+  private arrange(): void {
+    const { place, chipPlace } = this;
+    const scale = place ? `scale(${place.scale})` : '';
+    style(this.root, '--cs-left', place ? `${place.x}px` : '');
+    style(this.root, '--cs-top', place ? `${place.y}px` : '');
+    style(this.root, 'transform-origin', place ? '0 0' : '');
+    style(this.root, 'transform', scale);
+    const onRight = chipPlace?.side === 'right';
+    style(this.chipBox, 'top', `${Math.round(chipPlace?.top ?? this.bottom + 10)}px`);
+    style(this.chipBox, 'left', chipPlace ? (onRight ? 'auto' : `${chipPlace.edge}px`) : '');
+    style(this.chipBox, 'right', onRight ? `${chipPlace.edge}px` : '');
+    style(this.chipBox, 'justify-items', onRight ? 'end' : '');
+    style(this.chipBox, 'transform-origin', chipPlace ? `${chipPlace.side} top` : '');
+    style(this.chipBox, 'transform', scale);
   }
 
   private meter(id: 'hp' | 'stamina' | 'wind', label: string): MeterView {

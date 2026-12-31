@@ -1,0 +1,58 @@
+{
+  "mode": "auto",
+  "stick": {
+    "radius": 52,
+    "knob": 24,
+    "deadZone": 0.28,
+    "verticalDeadZone": 0.55,
+    "horizontalSlope": 0.4,
+    "verticalSlope": 0.8
+  },
+  "size": {
+    "shortSide": 360,
+    "min": 0.85,
+    "max": 1.25,
+    "jump": 38,
+    "vine": 38,
+    "dash": 32,
+    "corner": 22,
+    "gap": 12,
+    "edge": 14,
+    "stickEdge": 34,
+    "zonePad": 34,
+    "lift": 32
+  },
+  "view": {
+    "width": 760,
+    "height": 760,
+    "minZoom": 0.42
+  },
+  "aim": {
+    "lean": 0.8,
+    "facingLean": 0.25,
+    "far": 0.35,
+    "hidden": 0.7,
+    "keep": 0.08,
+    "repeat": 1
+  },
+  "hud": {
+    "scale": 0.82,
+    "fullSide": 520,
+    "edge": 10,
+    "gap": 10,
+    "barX": 12,
+    "barBottom": 14,
+    "comboTop": 16,
+    "comboRoom": 110,
+    "comboHalf": 80,
+    "bannerRoom": 40
+  },
+  "look": {
+    "alpha": 0.62,
+    "heldAlpha": 1,
+    "stickAlpha": 0.5,
+    "iconScale": 0.4,
+    "labelSize": 12,
+    "guardTime": 0.6
+  }
+}

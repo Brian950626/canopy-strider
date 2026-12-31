@@ -1,7 +1,7 @@
 /** Icon shapes as SVG path data in a 24 x 24 box, filled: one drawing for the HUD (DOM) and the world (Pixi). */
 import type { BuffId } from '../config';
 
-export type IconId = BuffId | 'hp' | 'stamina' | 'wind' | 'leech' | 'rest' | 'potion' | 'sound' | 'muted';
+export type IconId = BuffId | 'hp' | 'stamina' | 'wind' | 'leech' | 'rest' | 'potion' | 'sound' | 'muted' | 'stick' | 'arrows' | 'vine' | 'jump' | 'dash' | 'pause';
 
 export const ICONS: Readonly<Record<IconId, string>> = {
   hp: 'M12 21 C4 15 2 11 2 7.5 C2 4.5 4.3 2.5 7 2.5 C9 2.5 11 3.6 12 5.5 C13 3.6 15 2.5 17 2.5 C19.7 2.5 22 4.5 22 7.5 C22 11 20 15 12 21 Z',
@@ -17,6 +17,13 @@ export const ICONS: Readonly<Record<IconId, string>> = {
   sound: 'M2.5 9 L7 9 L12.5 4.5 L12.5 19.5 L7 15 L2.5 15 Z M15 8.2 C17.1 10.2 17.1 13.8 15 15.8 L16.4 17.2 C19.3 14.4 19.3 9.6 16.4 6.8 Z M18 5.2 C21.7 9 21.7 15 18 18.8 L19.4 20.2 C24 15.6 24 8.4 19.4 3.8 Z',
   muted: 'M2.5 9 L7 9 L12.5 4.5 L12.5 19.5 L7 15 L2.5 15 Z M15 9.9 L16.4 8.5 L18.5 10.6 L20.6 8.5 L22 9.9 L19.9 12 L22 14.1 L20.6 15.5 L18.5 13.4 L16.4 15.5 L15 14.1 L17.1 12 Z',
   rest: 'M12 2 L22 11 L19 11 L19 21 L14.5 21 L14.5 14.5 L9.5 14.5 L9.5 21 L5 21 L5 11 L2 11 Z',
+  // Touch controls. A hole runs round the other way than its shape.
+  stick: 'M12 2 C17.5 2 22 6.5 22 12 C22 17.5 17.5 22 12 22 C6.5 22 2 17.5 2 12 C2 6.5 6.5 2 12 2 Z M12 4.4 C7.8 4.4 4.4 7.8 4.4 12 C4.4 16.2 7.8 19.6 12 19.6 C16.2 19.6 19.6 16.2 19.6 12 C19.6 7.8 16.2 4.4 12 4.4 Z M12 8 C14.2 8 16 9.8 16 12 C16 14.2 14.2 16 12 16 C9.8 16 8 14.2 8 12 C8 9.8 9.8 8 12 8 Z',
+  arrows: 'M12 1.8 L14.4 5 L9.6 5 Z M22.2 12 L19 14.4 L19 9.6 Z M12 22.2 L9.6 19 L14.4 19 Z M1.8 12 L5 9.6 L5 14.4 Z',
+  vine: 'M12 1.5 C14.5 1.5 16.5 3.5 16.5 6 C16.5 8.1 15.1 9.8 13.2 10.3 C13.4 13 16.4 14 16.4 17.4 C16.4 19.8 15 21.8 12.8 22.8 L11.6 20.8 C13 20.1 13.9 18.9 13.9 17.4 C13.9 15 10.9 14 10.7 10.3 C8.9 9.8 7.5 8.1 7.5 6 C7.5 3.5 9.5 1.5 12 1.5 Z M12 4 C10.9 4 10 4.9 10 6 C10 7.1 10.9 8 12 8 C13.1 8 14 7.1 14 6 C14 4.9 13.1 4 12 4 Z',
+  jump: 'M12 2.5 L21 12 L15.5 12 L15.5 21 L8.5 21 L8.5 12 L3 12 Z',
+  dash: 'M2.5 4 L7 4 L13.5 12 L7 20 L2.5 20 L9 12 Z M10.5 4 L15 4 L21.5 12 L15 20 L10.5 20 L17 12 Z',
+  pause: 'M5.5 3.5 L10 3.5 L10 20.5 L5.5 20.5 Z M14 3.5 L18.5 3.5 L18.5 20.5 L14 20.5 Z',
 };
 
 /** The icon as an inline SVG element for the DOM, in the text's colour. */

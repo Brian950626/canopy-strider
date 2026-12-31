@@ -2,19 +2,23 @@
 <html lang="zh-Hant">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
     <title>樹冠風行者：千尋巨木 — Canopy Strider</title>
     <link rel="icon" href="data:," />
     <style>
+      /* The page is the game: a finger plays, it never scrolls, zooms or pulls it down. */
       html,
       body {
         margin: 0;
         height: 100%;
         overflow: hidden;
+        overscroll-behavior: none;
+        touch-action: none;
       }
       canvas {
         display: block;
+        touch-action: none;
       }
     </style>
   </head>

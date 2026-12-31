@@ -15,7 +15,7 @@ import { parseHex } from '../core/Color';
 import { clamp } from '../core/MathUtils';
 import type { FallSurface } from '../world/MistTide';
 import type { SeedSpot } from '../world/SeedField';
-import { HUD_BANDS, progressY } from './ProgressHud';
+import { HUD_BANDS, progressY, type BarPlace } from './ProgressHud';
 
 export type EndlessHudStyle = RenderConfig['endlessHud'];
 
@@ -106,20 +106,21 @@ export class EndlessHud {
     this.bandsKey = '';
   }
 
-  /** `below`: screen y the bar keeps under, the HUD panel's lower edge. */
-  render(r: EndlessReading, screenH: number, below = 0): void {
+  /** `below`: screen y the bar keeps under, the HUD panel's lower edge; `bar`: its place on a touch screen. */
+  render(r: EndlessReading, screenH: number, below = 0, bar?: BarPlace): void {
     const s = this.style;
     const h = this.shared;
     const top = Math.max(s.top, below);
-    const bottom = Math.max(top + 1, screenH - h.bottomMargin);
+    const bottom = Math.max(top + 1, bar?.bottom ?? screenH - h.bottomMargin);
+    const x = bar?.x ?? h.x;
     const w = hudWindow(r.altitude, s.span, s.playerAt);
-    this.drawBands(w, top, bottom);
+    this.drawBands(w, x, top, bottom);
 
     const fill = this.fill.clear();
     if (r.below && r.below.altitude > w.from) {
       const y = windowY(r.below.altitude, w, top, bottom);
       const color = parseHex({ tide: s.tideColor, clouds: s.cloudColor, miasma: s.miasmaColor }[r.below.cause]);
-      fill.rect(h.x - s.fillWidth / 2, y, s.fillWidth, bottom - y).fill({ color, alpha: clamp(s.fillAlpha, 0, 1) });
+      fill.rect(x - s.fillWidth / 2, y, s.fillWidth, bottom - y).fill({ color, alpha: clamp(s.fillAlpha, 0, 1) });
     }
 
     const g = this.marks.clear();
@@ -128,41 +129,41 @@ export class EndlessHud {
     for (const seed of r.seeds) {
       if (seed.altitude < w.from || seed.altitude > w.to) continue;
       const y = windowY(seed.altitude, w, top, bottom);
-      if (r.isCollected(seed.id)) g.circle(h.x + h.seedOffset, y, h.seedRadius).fill(seedColor);
-      else g.circle(h.x + h.seedOffset, y, h.seedRadius).stroke({ width: h.seedStroke, color: emptyColor });
+      if (r.isCollected(seed.id)) g.circle(x + h.seedOffset, y, h.seedRadius).fill(seedColor);
+      else g.circle(x + h.seedOffset, y, h.seedRadius).stroke({ width: h.seedStroke, color: emptyColor });
     }
     if (r.bestAltitude >= w.from && r.bestAltitude <= w.to) {
       const y = windowY(r.bestAltitude, w, top, bottom);
-      g.moveTo(h.x - h.bestWidth / 2, y).lineTo(h.x + h.bestWidth / 2, y).stroke({ width: h.bestStroke, color: parseHex(h.bestColor) });
+      g.moveTo(x - h.bestWidth / 2, y).lineTo(x + h.bestWidth / 2, y).stroke({ width: h.bestStroke, color: parseHex(h.bestColor) });
     }
     if (r.record !== null && r.record >= w.from) {
       const color = parseHex(s.recordColor);
       if (r.record > w.to) {
         const size = Math.max(s.recordHintSize, 0);
-        g.poly([h.x - size, top - size, h.x + size, top - size, h.x, top - size * 2.5]).fill(color);
+        g.poly([x - size, top - size, x + size, top - size, x, top - size * 2.5]).fill(color);
       } else {
         const y = windowY(r.record, w, top, bottom);
-        g.moveTo(h.x - s.recordWidth / 2, y).lineTo(h.x + s.recordWidth / 2, y).stroke({ width: s.recordStroke, color });
+        g.moveTo(x - s.recordWidth / 2, y).lineTo(x + s.recordWidth / 2, y).stroke({ width: s.recordStroke, color });
       }
     }
-    g.circle(h.x, windowY(r.altitude, w, top, bottom), h.markerRadius).fill(parseHex(h.markerColor));
+    g.circle(x, windowY(r.altitude, w, top, bottom), h.markerRadius).fill(parseHex(h.markerColor));
   }
 
-  private drawBands(w: HudWindow, top: number, bottom: number): void {
+  private drawBands(w: HudWindow, x: number, top: number, bottom: number): void {
     const h = this.shared;
     const pxPerAltitude = (bottom - top) / (w.to - w.from);
-    const key = `${Math.round(w.from * pxPerAltitude * 2)}|${w.to - w.from}|${h.x}|${top}|${bottom}|${h.width}|${h.cornerRadius}|${h.trackColor}|${h.trackAlpha}|${h.bandAlpha}`;
+    const key = `${Math.round(w.from * pxPerAltitude * 2)}|${w.to - w.from}|${x}|${top}|${bottom}|${h.width}|${h.cornerRadius}|${h.trackColor}|${h.trackAlpha}|${h.bandAlpha}`;
     if (key === this.bandsKey) return;
     this.bandsKey = key;
     const b = this.bands.clear();
-    b.roundRect(h.x - h.width / 2, top, h.width, bottom - top, h.cornerRadius).fill({ color: parseHex(h.trackColor), alpha: h.trackAlpha });
+    b.roundRect(x - h.width / 2, top, h.width, bottom - top, h.cornerRadius).fill({ color: parseHex(h.trackColor), alpha: h.trackAlpha });
     const step = (w.to - w.from) / HUD_BANDS;
     const inner = Math.max(h.width - 2, 0);
     for (const slice of bandSlices(w, step)) {
       const y = windowY(slice.to, w, top, bottom);
       let color = this.colors.get(slice.index);
       if (color === undefined) this.colors.set(slice.index, (color = this.colorAt((slice.index + 0.5) * step)));
-      b.rect(h.x - inner / 2, y, inner, windowY(slice.from, w, top, bottom) - y).fill({ color, alpha: h.bandAlpha });
+      b.rect(x - inner / 2, y, inner, windowY(slice.from, w, top, bottom) - y).fill({ color, alpha: h.bandAlpha });
     }
   }
 }

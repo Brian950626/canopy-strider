@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { InputManager } from '../../src/core/InputManager';
+import { FakeTarget } from '../helpers/fakeTarget';
 
 const DT = 1 / 60;
 
@@ -134,5 +135,114 @@ describe('InputManager', () => {
     input.setPointer(120, 80);
     input.setPointer(300, 200);
     expect(input.pointer).toEqual({ x: 300, y: 200 });
+  });
+});
+
+describe('InputManager.clear', () => {
+  it('lets go of what is held, and forgets presses that nothing has answered yet', () => {
+    const { input } = makeInput();
+    input.press('grapple');
+    input.press('jump');
+    input.release('jump');
+    input.beginStep(DT);
+    input.press('left'); // no step has seen this one
+    input.clear();
+    input.beginStep(DT);
+    expect(input.isDown('grapple')).toBe(false);
+    expect(input.wasReleased('grapple')).toBe(true); // the vine lets go as ever
+    expect(input.hasBuffered('jump')).toBe(false); // or a new climb would start with a jump
+    expect(input.wasPressed('left')).toBe(false);
+    expect(input.isDown('left')).toBe(false);
+  });
+
+  it('takes the next press of the same key', () => {
+    const { input } = makeInput();
+    input.press('jump', 'Space');
+    input.beginStep(DT);
+    input.clear();
+    input.beginStep(DT);
+    input.press('jump', 'Space');
+    input.beginStep(DT);
+    expect(input.wasPressed('jump')).toBe(true);
+    expect(input.isDown('jump')).toBe(true);
+  });
+});
+
+describe('InputManager with touch controls', () => {
+  it('uses the pointer by default, once it has moved', () => {
+    const { input } = makeInput();
+    expect(input.touch).toBe(false);
+    expect(input.pointerActive()).toBe(false);
+    input.setPointer(10, 20);
+    expect(input.pointerActive()).toBe(true);
+  });
+
+  it('never dashes toward an old pointer while fingers steer, and takes the mouse back after', () => {
+    const { input } = makeInput();
+    input.setPointer(10, 20);
+    input.touch = true;
+    expect(input.pointerActive()).toBe(false);
+    input.touch = false;
+    expect(input.pointerActive()).toBe(true);
+  });
+});
+
+describe('InputManager.attach', () => {
+  const setup = () => {
+    const { input } = makeInput();
+    const win = new FakeTarget();
+    const surface = new FakeTarget();
+    const detach = input.attach(win as unknown as Window, surface as unknown as HTMLElement);
+    const held = () => {
+      input.beginStep(DT);
+      return (['left', 'right', 'up', 'down', 'jump', 'dash', 'grapple'] as const).filter((a) => input.isDown(a));
+    };
+    return { input, win, surface, detach, held };
+  };
+
+  it('keeps every key of the desktop version', () => {
+    const { win, held } = setup();
+    const keys = { KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', Space: 'jump', ShiftLeft: 'dash', ShiftRight: 'dash' };
+    for (const [code, action] of Object.entries(keys)) {
+      win.fire('keydown', { code });
+      expect(held(), code).toEqual([action]);
+      win.fire('keyup', { code });
+      expect(held(), code).toEqual([]);
+    }
+  });
+
+  it('keeps the mouse: left button for the vine where it points, right button for the dash', () => {
+    const { input, win, surface, held } = setup();
+    win.fire('pointermove', { clientX: 300, clientY: 200 });
+    expect(input.pointer).toEqual({ x: 300, y: 200 });
+    surface.fire('mousedown', { button: 0, clientX: 310, clientY: 190 });
+    expect(input.pointer).toEqual({ x: 310, y: 190 });
+    expect(held()).toEqual(['grapple']);
+    surface.fire('mousedown', { button: 2, clientX: 310, clientY: 190 });
+    expect(held()).toEqual(['dash', 'grapple']);
+    win.fire('mouseup', { button: 0 });
+    win.fire('mouseup', { button: 2 });
+    expect(held()).toEqual([]);
+  });
+
+  it('leaves aiming and hooking to the touch controls while they are on, but not the keys', () => {
+    const { input, win, surface, held } = setup();
+    win.fire('pointermove', { clientX: 300, clientY: 200 });
+    input.touch = true;
+    // A finger on the stick moves the pointer too, and some browsers send a mouse press after a tap.
+    win.fire('pointermove', { clientX: 40, clientY: 500 });
+    surface.fire('mousedown', { button: 0, clientX: 40, clientY: 500 });
+    expect(held()).toEqual([]);
+    expect(input.pointer).toEqual({ x: 300, y: 200 });
+    win.fire('keydown', { code: 'Space' });
+    surface.fire('mousedown', { button: 2, clientX: 40, clientY: 500 });
+    expect(held()).toEqual(['jump', 'dash']);
+  });
+
+  it('removes every listener', () => {
+    const { win, surface, detach } = setup();
+    expect(win.count + surface.count).toBeGreaterThan(0);
+    detach();
+    expect(win.count + surface.count).toBe(0);
   });
 });

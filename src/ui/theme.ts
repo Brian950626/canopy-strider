@@ -148,6 +148,7 @@ html { font-family: var(--cs-body); color: var(--cs-text); background: var(--cs-
 .cs-badge { position: fixed; z-index: 5; box-sizing: border-box; display: grid; place-items: center; padding: 0; cursor: pointer; color: var(--cs-ink); border: 0 solid var(--cs-wood-light); background: radial-gradient(circle at 35% 28%, var(--cs-wood), var(--cs-wood-dark)); box-shadow: inset 0 2px 2px rgba(255, 236, 200, 0.35), 0 3px 0 var(--cs-wood-dark), 0 5px 10px rgba(0, 0, 0, 0.35); }
 .cs-badge:hover { filter: brightness(1.14); }
 .cs-results { position: fixed; inset: 0; z-index: 10; display: flex; align-items: center; justify-content: center; padding: 24px; box-sizing: border-box; animation: cs-appear 0.25s ease-out both; }
+.cs-results:focus { outline: none; }
 .cs-results::before { content: ''; position: absolute; inset: 0; background: var(--cs-shade); opacity: var(--cs-dim); }
 .cs-results.cs-summit { align-items: flex-end; animation: cs-appear 0.7s ease-out var(--cs-delay) both; }
 /* The crown stays in full light: the shade only gathers behind the page. */
@@ -179,13 +180,49 @@ html { font-family: var(--cs-body); color: var(--cs-text); background: var(--cs-
 .cs-page .cs-note.cs-new, .cs-page .cs-note.cs-new .cs-num { color: var(--cs-gold); }
 .cs-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px; margin-top: 20px; }
 .cs-actions .cs-wide { grid-column: 1 / -1; }
+/* Touch mode (TouchLayer): nothing here is text to select, and key caps are of no use to a finger. */
+.cs-touch { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.cs-touch .cs-hints, .cs-touch .cs-plaque .cs-key { display: none; }
+/* The debug panel's fields still take text. */
+.cs-touch input { -webkit-user-select: text; user-select: text; }
+/* Two invisible boxes, as large as what a notch, round corners and system bars take from the left and top, and from the right and bottom. */
+.cs-safe { position: fixed; left: 0; top: 0; width: env(safe-area-inset-left, 0px); height: env(safe-area-inset-top, 0px); visibility: hidden; pointer-events: none; }
+.cs-safe-end { width: env(safe-area-inset-right, 0px); height: env(safe-area-inset-bottom, 0px); }
+.cs-pads { position: fixed; inset: 0; z-index: 6; pointer-events: none; color: var(--cs-text); font-family: var(--cs-body); }
+.cs-stick, .cs-pad { position: absolute; box-sizing: border-box; border-radius: 50%; border: 2px solid var(--cs-edge); background: var(--cs-panel); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); touch-action: none; }
+.cs-stick { opacity: var(--cs-touch-stick); }
+.cs-stick svg { position: absolute; inset: 0; opacity: 0.55; }
+.cs-knob { position: absolute; left: 50%; top: 50%; width: var(--cs-touch-knob); height: var(--cs-touch-knob); margin: calc(var(--cs-touch-knob) / -2) 0 0 calc(var(--cs-touch-knob) / -2); border-radius: 50%; background: radial-gradient(circle at 35% 28%, var(--cs-wood-light), var(--cs-wood-dark)); box-shadow: inset 0 2px 2px rgba(255, 236, 200, 0.4), 0 2px 6px rgba(0, 0, 0, 0.45); }
+.cs-pad { pointer-events: auto; opacity: var(--cs-touch-alpha); display: grid; place-content: center; justify-items: center; gap: 2px; font-size: var(--cs-touch-label); line-height: 1.1; letter-spacing: 0.08em; text-indent: 0.08em; font-weight: 600; text-shadow: 0 1px 2px var(--cs-shade); }
+.cs-pad svg { display: block; width: calc(var(--d) * var(--cs-touch-icon)); height: calc(var(--d) * var(--cs-touch-icon)); filter: drop-shadow(0 1px 2px var(--cs-shade)); }
+.cs-pad-vine { border-color: var(--cs-mint); }
+.cs-stick.cs-held, .cs-pad.cs-held { opacity: var(--cs-touch-held); border-color: var(--cs-accent); }
+.cs-pad.cs-held { color: var(--cs-gold); transform: scale(0.94); }
+.cs-pause { position: absolute; z-index: 0; pointer-events: auto; touch-action: none; border-width: 2px; border-radius: 50%; }
+.cs-pause svg { width: 45%; height: 45%; }
+.cs-tip { position: absolute; box-sizing: border-box; width: fit-content; margin: 0 auto; padding: 8px 14px; border-radius: 12px; text-align: center; text-wrap: balance; font-size: var(--cs-size); line-height: 1.45; background: var(--cs-panel); border: 1px solid var(--cs-edge); }
+/* The pages on a small screen: as large as the safe area, their buttons always in reach of a thumb. */
+.cs-touch .cs-results { padding: max(10px, env(safe-area-inset-top, 0px)) max(10px, env(safe-area-inset-right, 0px)) max(10px, env(safe-area-inset-bottom, 0px)) max(10px, env(safe-area-inset-left, 0px)); }
+.cs-touch .cs-page { touch-action: pan-y; overscroll-behavior: contain; padding: min(22px, 4vmin) min(30px, 5vmin) 1px; }
+.cs-touch .cs-title { font-size: min(var(--cs-page-title, 42px), 8.4vmin); }
+.cs-touch .cs-figures { gap: 8px min(24px, 4vmin); }
+.cs-touch .cs-figures .cs-num { font-size: min(var(--cs-page-figure, 30px), 6.2vmin); }
+.cs-touch .cs-actions { position: sticky; bottom: 1px; margin-top: 8px; padding: 10px 0 min(24px, 4vmin); background: var(--cs-page); animation: cs-guard var(--cs-touch-guard) linear backwards; }
+.cs-touch .cs-summit .cs-actions { animation-delay: var(--cs-delay); }
+.cs-guide { display: grid; gap: 7px; padding: 11px 0 12px; border-top: 1px solid var(--cs-rule); border-bottom: 1px solid var(--cs-rule); }
+.cs-page .cs-guide { margin: 8px 0 0; }
+.cs-guide > div { display: grid; grid-template-columns: auto 1fr; gap: 14px; }
+.cs-page .cs-guide dt { display: flex; align-items: center; gap: 8px; height: 1.45em; font-size: inherit; letter-spacing: 0; white-space: nowrap; color: var(--cs-accent); }
+.cs-guide svg { flex: none; width: 1.15em; height: 1.15em; }
 .cs-start-error { position: fixed; z-index: 30; left: 50%; top: 50%; transform: translate(-50%, -50%); max-width: calc(100vw - 32px); }
 .cs-sr { position: fixed; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .cs-hurt { position: fixed; inset: 0; z-index: 4; pointer-events: none; opacity: 0; background: radial-gradient(ellipse at center, transparent 55%, var(--cs-hurt)); }
 @keyframes cs-pulse { to { filter: brightness(1.45); } }
 @keyframes cs-rise { 0% { opacity: 0; transform: translateY(7px); } 12%, 70% { opacity: 1; transform: none; } 100% { opacity: 0; transform: translateY(-9px); } }
 @keyframes cs-appear { from { opacity: 0; pointer-events: none; } }
-@media (prefers-reduced-motion: reduce) { .cs-low .cs-fill, .cs-results, .cs-results.cs-summit { animation: none; } .cs-gained .cs-gain { animation: none; opacity: 1; } .cs-plaque { transition: none; } }
+/* A thumb still busy with the climb must not press what comes up under it. */
+@keyframes cs-guard { from { opacity: 0.3; pointer-events: none; } to { opacity: 1; pointer-events: none; } }
+@media (prefers-reduced-motion: reduce) { .cs-low .cs-fill, .cs-results, .cs-results.cs-summit { animation: none; } .cs-touch .cs-summit .cs-actions { animation-delay: 0s; } .cs-gained .cs-gain { animation: none; opacity: 1; } .cs-plaque { transition: none; } }
 @media (max-width: 900px), (max-height: 520px) { .cs-hints { display: none; } }
 `;
 

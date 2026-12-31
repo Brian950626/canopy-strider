@@ -8,7 +8,8 @@
  *
  * Presses also enter a short buffer (`bufferTime`), so a jump pressed just before
  * landing, or a grapple pressed just before an anchor comes in range, still counts.
- * Gamepad support is planned for a later milestone.
+ * Touch controls press the same actions (TouchControls). Gamepad support is planned for a later
+ * milestone.
  */
 import type { InputConfig } from '../config';
 
@@ -68,6 +69,11 @@ export class InputManager implements InputReader {
   private readonly buffer = new Map<Action, number>();
   private readonly pointerPos: PointerPosition = { x: 0, y: 0 };
   private pointerSeen = false;
+  /**
+   * Touch controls are on: they aim and hook, and the pointer, which every finger moves, does
+   * neither. The keys go on working.
+   */
+  touch = false;
 
   constructor(private readonly settings: InputConfig) {}
 
@@ -99,6 +105,14 @@ export class InputManager implements InputReader {
     }
   }
 
+  /** Release everything, and forget the presses nothing has answered yet: a page came up over the game. */
+  clear(): void {
+    this.sources.clear();
+    this.buffer.clear();
+    this.queue.length = 0;
+    for (const action of this.down) this.queue.push({ action, down: false });
+  }
+
   setPointer(x: number, y: number): void {
     this.pointerPos.x = x;
     this.pointerPos.y = y;
@@ -106,7 +120,7 @@ export class InputManager implements InputReader {
   }
 
   pointerActive(): boolean {
-    return this.pointerSeen;
+    return this.pointerSeen && !this.touch;
   }
 
   /** Apply queued events for the fixed step about to run. */
@@ -182,6 +196,7 @@ export class InputManager implements InputReader {
       if (action) this.release(action, e.code);
     };
     const toSurface = (e: MouseEvent) => {
+      if (this.touch) return;
       const rect = surface.getBoundingClientRect();
       this.setPointer(e.clientX - rect.left, e.clientY - rect.top);
     };
@@ -193,6 +208,7 @@ export class InputManager implements InputReader {
     const onMouseDown = (e: MouseEvent) => {
       toSurface(e);
       const action = MOUSE_BINDINGS[e.button];
+      if (action === 'grapple' && this.touch) return; // TouchLayer takes it as a finger
       if (action) this.press(action, `Mouse${e.button}`);
     };
     const onMouseUp = (e: MouseEvent) => {

@@ -105,7 +105,8 @@ export class PlayerRenderer {
     g.stroke({ width: s.strutWidth, color: s.strut, cap: 'round', join: 'round' });
   }
 
-  render(entity: PlayerEntity, alpha: number, time: number, ghosts: readonly Ghost[] = [], squash?: Readonly<Squash>): void {
+  /** `fit`: how far a small touch screen steps back (TouchLayer); the reticle keeps its size on the screen. */
+  render(entity: PlayerEntity, alpha: number, time: number, ghosts: readonly Ghost[] = [], squash?: Readonly<Squash>, fit = 1): void {
     const pos = entity.renderPosition(alpha, this.scratch);
     const { vel, facing } = entity.body;
 
@@ -135,7 +136,7 @@ export class PlayerRenderer {
     else this.drawScarf(vel, facing, time);
     this.drawRange(pos, entity);
     this.drawVine(entity, alpha);
-    this.drawAim(entity);
+    this.drawAim(entity, fit);
   }
 
   destroy(): void {
@@ -224,23 +225,24 @@ export class PlayerRenderer {
     g.stroke({ width: r.width, color: r.color, alpha: r.alpha, cap: 'round', join: 'round' });
   }
 
-  private drawAim(entity: PlayerEntity): void {
+  private drawAim(entity: PlayerEntity, fit: number): void {
     const a = this.style.aim;
+    const radius = a.radius / fit;
     const g = this.aimLayer;
     g.clear();
     const target = entity.aimTarget;
     if (!target || entity.anchor) return;
-    g.circle(target.x, target.y, a.radius);
-    const tick = a.radius * 0.45;
+    g.circle(target.x, target.y, radius);
+    const tick = radius * 0.45;
     for (const [ux, uy] of [
       [1, 0],
       [-1, 0],
       [0, 1],
       [0, -1],
     ] as const) {
-      g.moveTo(target.x + ux * a.radius, target.y + uy * a.radius);
-      g.lineTo(target.x + ux * (a.radius + tick), target.y + uy * (a.radius + tick));
+      g.moveTo(target.x + ux * radius, target.y + uy * radius);
+      g.lineTo(target.x + ux * (radius + tick), target.y + uy * (radius + tick));
     }
-    g.stroke({ width: a.width, color: a.color, alpha: a.alpha, cap: 'round' });
+    g.stroke({ width: a.width / fit, color: a.color, alpha: a.alpha, cap: 'round' });
   }
 }

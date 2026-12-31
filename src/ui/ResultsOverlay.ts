@@ -12,6 +12,7 @@ import type { DefeatCause } from '../core/GameEvents';
 import { formatTime } from '../rendering/ProgressHud';
 import { compareRun, recordOf, type EndlessRecord } from '../world/EndlessRecords';
 import { typeset } from './Numerals';
+import { onTap } from './tap';
 import { keycap, splitKey } from './theme';
 
 export interface RunResult {
@@ -138,6 +139,26 @@ export function tideButtonLabel(on: boolean): string {
   return `山嵐潮汐：${on ? '開' : '關'} (T)`;
 }
 
+/** Sizes of a journal page for the style sheet; `atSummit`: over the crown, which is seen first. */
+export function pageVars(s: RenderConfig['results'], atSummit = false): Record<string, string> {
+  return {
+    '--cs-dim': String(atSummit ? s.summitBackdropAlpha : s.backdropAlpha),
+    '--cs-delay': `${s.summitDelay}s`,
+    '--cs-page-width': `${s.width}px`,
+    '--cs-page-radius': `${s.radius}px`,
+    '--cs-page-title': `${s.titleSize}px`,
+    '--cs-page-figure': `${s.figureSize}px`,
+    '--cs-page-text': `${s.textSize}px`,
+    '--cs-page-label': `${s.labelSize}px`,
+  };
+}
+
+/** A page that opens takes the focus: its first button, or with fingers the page itself, for a ring round a button means nothing to them. */
+export function focusPage(page: HTMLElement, first: HTMLElement): void {
+  page.tabIndex = -1;
+  (document.body.classList.contains('cs-touch') ? page : first).focus({ preventScroll: true });
+}
+
 export class ResultsOverlay {
   private readonly root = element('div', 'cs-results');
   private readonly page = element('div', 'cs-page');
@@ -186,24 +207,13 @@ export class ResultsOverlay {
 
   /** `tide`: the choice for the next endless run. */
   show(result: RunResult, tide = false): void {
-    const s = this.style;
     const view = summarizeRun(result);
     const { figures, lines } = resultsPage(view);
     const endless = result.mode === 'endless';
     const atSummit = !endless && !result.cause;
     this.root.classList.toggle('cs-summit', atSummit);
     this.root.setAttribute('aria-label', `結算：${view.title}`);
-    const sizes: Record<string, string> = {
-      dim: String(atSummit ? s.summitBackdropAlpha : s.backdropAlpha),
-      delay: `${s.summitDelay}s`,
-      'page-width': `${s.width}px`,
-      'page-radius': `${s.radius}px`,
-      'page-title': `${s.titleSize}px`,
-      'page-figure': `${s.figureSize}px`,
-      'page-text': `${s.textSize}px`,
-      'page-label': `${s.labelSize}px`,
-    };
-    for (const [name, value] of Object.entries(sizes)) this.root.style.setProperty(`--cs-${name}`, value);
+    for (const [name, value] of Object.entries(pageVars(this.style, atSummit))) this.root.style.setProperty(name, value);
 
     const top = element('div', 'cs-eyebrow');
     top.append(element('span', '', '林間探險誌'), element('span', '', view.place));
@@ -232,7 +242,7 @@ export class ResultsOverlay {
     // and leave an invisible overlay blocking every click.
     this.root.style.display = '';
     document.body.classList.add('cs-over'); // the key hints are for the climb
-    first.focus({ preventScroll: true });
+    focusPage(this.root, first);
     this.page.scrollTop = 0;
   }
 
@@ -246,7 +256,7 @@ export class ResultsOverlay {
     b.type = 'button';
     b.className = 'cs-plaque';
     label(b, name);
-    b.addEventListener('click', onClick);
+    onTap(b, onClick);
     return b;
   }
 }

@@ -16,7 +16,9 @@ import type { DefeatCause, GameEvents } from './core/GameEvents';
 import { TAU, lerp, type Vec2 } from './core/MathUtils';
 import { GameLoop } from './core/GameLoop';
 import { InputManager } from './core/InputManager';
+import { touchWanted } from './core/TouchControls';
 import { DevPanel, type DebugState, type LoopStats } from './debug/DevPanel';
+import { AutoAim } from './entities/player/AutoAim';
 import { PlayerEntity } from './entities/player/PlayerEntity';
 import { CollisionSystem } from './physics/CollisionSystem';
 import { WindField, type WindLayout } from './physics/WindField';
@@ -34,9 +36,13 @@ import { JuicyEffects } from './rendering/JuicyEffects';
 import { ParallaxBackground } from './rendering/ParallaxBackground';
 import { HUD_BANDS, ProgressHud, formatTime, hudBandAltitude } from './rendering/ProgressHud';
 import { HudPanel } from './ui/HudPanel';
+import { PauseOverlay } from './ui/PauseOverlay';
 import { ResultsOverlay, type RunResult } from './ui/ResultsOverlay';
 import { iconElement } from './ui/icons';
 import { showStartError } from './ui/startError';
+import { onTap } from './ui/tap';
+import { TouchLayer } from './ui/TouchLayer';
+import { hudPlaces } from './ui/TouchLayout';
 import { applyTheme } from './ui/theme';
 import { WeatherRenderer } from './rendering/WeatherRenderer';
 import { PlayerRenderer } from './rendering/PlayerRenderer';
@@ -80,6 +86,8 @@ const GO_SUMMIT_MARGIN = 10;
 const PREVIEW_STREAM_STEPS = 64;
 /** Wind strength and breeze change slowly with height: one answer for this many px. */
 const WIND_CACHE_STEP = 8;
+/** Touch controls with no hold in reach: they aim this many times the vine's reach away, where nothing is hooked. */
+const AIM_AT_NOTHING = 4;
 /** The altitude bar stands this far under the HUD panel (room for its star or arrow). */
 const BAR_GAP = 26;
 /** Endless mode: the camera may look this far below the cloud floor. */
@@ -199,11 +207,20 @@ async function bootstrap(): Promise<void> {
   const camera = new Camera(config.world.camera, worldBounds(), config.world.camera.startAltitude);
   const input = new InputManager(config.physics.input);
   input.attach(window, app.canvas);
+  // Touch controls: by themselves where the main pointer is a finger; ?touch=1 or 0, or the DevPanel, to try them.
+  if (query.has('touch')) config.touch.mode = query.get('touch') === '0' ? 'off' : 'on';
+  const touch = new TouchLayer(app.canvas, input, config.touch, () => config.render.ui.width, {
+    onPause: () => setPaused(true),
+    onLayout: () => applyMuteStyle(),
+  });
+  /** The camera's zoom, stepped back on a small touch screen until the next holds are in the picture. */
+  const viewZoom = () => config.world.camera.zoom * touch.fit;
 
   // Gameplay publishes moments on the bus; game-feel effects listen.
   const events = new EventBus<GameEvents>();
   const juice = new JuicyEffects(config.render.juice, config.abilities.feel, config.world.seed ^ SHAKE_SEED_SALT);
   juice.connect(events);
+  touch.connect(events);
   // Nested config objects are shared, so DevPanel edits reach the player live.
   const { glide, dash, energy } = config.abilities;
   const player = new PlayerEntity({ ...config.physics, glide, dash, energy, stamina: config.survival.stamina }, collision, tree.anchors, {
@@ -273,10 +290,15 @@ async function bootstrap(): Promise<void> {
   // The mute button and the M key unlock audio themselves, after muting, so muting as the very
   // first gesture never lets a blip of sound out.
   const unlockAudio = (e: Event) => {
-    if (e.target === muteButton || (e instanceof KeyboardEvent && e.code === 'KeyM')) return;
+    if (muteButton.contains(e.target as Node | null) || (e instanceof KeyboardEvent && e.code === 'KeyM')) return;
+    // A mouse button counts as a gesture at once, a finger or pen only as it lifts: asked before,
+    // the browser refuses and warns.
+    if (e instanceof PointerEvent && (e.pointerType === 'mouse') !== (e.type === 'pointerdown')) return;
     sound.unlock();
   };
   window.addEventListener('pointerdown', unlockAudio);
+  window.addEventListener('pointerup', unlockAudio);
+  window.addEventListener('touchend', unlockAudio); // older Safari only takes this one
   window.addEventListener('keydown', unlockAudio);
 
   // HUD in screen space, so shake never moves it: the climber's state in the page, bars on the stage.
@@ -431,6 +453,29 @@ async function bootstrap(): Promise<void> {
     () => switchMode(),
     () => toggleTide(),
   );
+  // Touch mode's pause. A desktop has none: there the clock starts with the first key.
+  let paused = false;
+  const pausePage = new PauseOverlay(
+    config.render.results,
+    () => setPaused(false),
+    () => {
+      saveRun(); // what this endless run reached counts
+      setPaused(false);
+      newClimb(false);
+    },
+  );
+  function setPaused(on: boolean): void {
+    if (on === paused || (on && results.visible)) return;
+    paused = on;
+    input.clear();
+    if (on) {
+      touch.render(false); // now: until the next frame a thumb could still press something
+      pausePage.show(stream ? '無盡模式' : config.world.archetypes[tree.archetype].name);
+    } else {
+      pausePage.hide();
+      loop.reset();
+    }
+  }
   events.on('seed:collect', (e) => {
     collectibles.burst(e.x, e.y);
     juice.addTrauma(config.abilities.feel.seedTrauma);
@@ -511,12 +556,15 @@ async function bootstrap(): Promise<void> {
   });
 
   const altitudeOf = (y: number) => tree.groundY - y;
+  /** Picks the hold for touch controls while no finger points at one. */
+  const autoAim = new AutoAim(config.touch.aim);
   /** Before any respawn or teleport: a chain in flight is not banked, the vine and her lean are forgotten. */
   const forgetFlight = () => {
     combo.discard();
     specials.forgetHook();
     survival.forget();
     playerRenderer.reset();
+    autoAim.reset();
     drawnRod = null;
   };
   /** The run ends without a summit. */
@@ -647,9 +695,34 @@ async function bootstrap(): Promise<void> {
   // Cursor in world space, from the camera state the physics step sees.
   const aim: Vec2 = { x: 0, y: 0 };
   const updateAim = () => {
-    const zoom = config.world.camera.zoom;
-    aim.x = camera.x + (input.pointer.x - app.screen.width / 2) / zoom;
-    aim.y = tree.groundY - camera.altitude + (input.pointer.y - app.screen.height / 2) / zoom;
+    if (touch.on) autoAim.note(player.anchor?.id ?? null, player.state === 'grounded');
+    const at = touch.on ? touch.controls.aimPoint : input.pointer;
+    if (!at) return aimForVineButton();
+    const zoom = viewZoom();
+    aim.x = camera.x + (at.x - app.screen.width / 2) / zoom;
+    aim.y = tree.groundY - camera.altitude + (at.y - app.screen.height / 2) / zoom;
+  };
+  const aimForVineButton = () => {
+    const { pos, facing } = player.body;
+    const maxRange = config.physics.grapple.maxRange * player.mods.grappleRange;
+    const range = { minRange: config.physics.swing.minLength, maxRange };
+    const hold = player.anchor ? null : autoAim.pick(specials.hookable, { pos, facing, push: input.axisX(), inSight }, range);
+    aim.x = hold ? hold.x : pos.x;
+    aim.y = hold ? hold.y : pos.y - maxRange * AIM_AT_NOTHING;
+  };
+  /** On the screen, and not behind the status panel. */
+  const inSight = (at: Vec2): boolean => {
+    const { width, height } = app.screen;
+    const zoom = viewZoom();
+    const x = width / 2 + (at.x - camera.x) * zoom;
+    const y = height / 2 + (at.y - tree.groundY + camera.altitude) * zoom;
+    const { right, bottom } = panelBox();
+    return x >= 0 && x <= width && y >= 0 && y <= height && (x > right || y > bottom);
+  };
+  /** The status panel as a touch screen has it. */
+  const panelBox = () => {
+    const { x, y, scale } = touch.layout?.panel ?? { x: 0, y: 0, scale: 0 };
+    return { left: x, top: y, right: x + config.render.ui.width * scale, bottom: panel.bottom };
   };
 
   const shake: Vec2 = { x: 0, y: 0 };
@@ -718,7 +791,7 @@ async function bootstrap(): Promise<void> {
       camera.update(dt);
     },
     render: (alpha) => {
-      const zoom = config.world.camera.zoom;
+      const zoom = viewZoom();
       const a = debug.interpolation ? alpha : 1;
       const camX = camera.renderX(a);
       const camAltitude = camera.renderAltitude(a);
@@ -734,7 +807,7 @@ async function bootstrap(): Promise<void> {
       );
       overlay.scale.copyFrom(world.scale);
       overlay.position.copyFrom(world.position);
-      playerRenderer.render(player, a, performance.now() / 1000, juice.ghosts, juice.squash);
+      playerRenderer.render(player, a, performance.now() / 1000, juice.ghosts, juice.squash, touch.fit);
       const halfW = app.screen.width / 2 / zoom;
       const halfH = app.screen.height / 2 / zoom;
       const centreY = tree.groundY - camAltitude;
@@ -832,6 +905,7 @@ async function bootstrap(): Promise<void> {
       survival.drink(player.body.pos.x, player.body.pos.y);
     },
     onSurvivalPlacement: () => plantSurvival(true),
+    onTouchChanged: () => applyTouch(),
     onGoSummit: () => {
       if (stream) return; // endless has no summit
       run.markAssisted();
@@ -856,6 +930,7 @@ async function bootstrap(): Promise<void> {
     if (visualsDirty) {
       applyMuteStyle();
       applyTheme(config.render.ui);
+      touch.measure();
       buffView.restyle();
       potionView.restyle();
       hud.applyStyle();
@@ -872,14 +947,14 @@ async function bootstrap(): Promise<void> {
 
     // elapsedMS is raw (not capped by the ticker's minFPS); GameLoop does its own clamping.
     const frameMs = ticker.elapsedMS;
-    const report = loop.tick(frameMs / 1000);
+    const report = loop.tick(paused ? 0 : frameMs / 1000);
     // Shake and the HUD run in real time (also during hitstop), clamped like the loop's frames.
-    const frameSeconds = Math.min(frameMs / 1000, config.physics.loop.maxFrameTime);
+    const frameSeconds = paused ? 0 : Math.min(frameMs / 1000, config.physics.loop.maxFrameTime);
     juice.updateFrame(frameSeconds);
 
     // Biome, parallax, particles and weather follow the drawn camera.
     const sample = sampleBiome(renderCamera.altitude);
-    const zoom = config.world.camera.zoom;
+    const zoom = viewZoom();
     treeStack.setZoom(zoom); // anchors keep a minimum screen size when zoomed out (redrawn only on change)
     const halfW = app.screen.width / 2 / zoom;
     const halfH = app.screen.height / 2 / zoom;
@@ -931,6 +1006,11 @@ async function bootstrap(): Promise<void> {
       ? endlessReadout(endlessReading, warnGap)
       : { height: `海拔 ${Math.round(altitude)}    第 ${tier.index} 層 ${tier.name}`, ...belowReadout(altitude, pit, warnGap) };
     const [altitudeText = '', goalText = ''] = readout.height.split('    ');
+    // On a touch screen the HUD makes room for the thumbs; else every place is the config's.
+    touch.render(!paused && !run.finished);
+    panel.place = touch.layout?.panel ?? null;
+    const places = touch.layout && hudPlaces(app.screen.width, app.screen.height, touch.insets, panelBox(), touch.layout, config.touch);
+    panel.chipPlace = places?.chips ?? null;
     panel.render(
       {
         hp: survival.health,
@@ -962,13 +1042,15 @@ async function bootstrap(): Promise<void> {
         bandColors,
         endless: stream !== null,
         below: panel.bottom + BAR_GAP,
+        bar: touch.layout?.bar,
+        banner: places ? { x: places.x, y: places.bannerY, width: places.bannerWidth } : undefined,
       },
       app.screen.width,
       app.screen.height,
       frameSeconds,
     );
     endlessHud.view.visible = stream !== null;
-    if (stream) endlessHud.render(endlessReading, app.screen.height, panel.bottom + BAR_GAP);
+    if (stream) endlessHud.render(endlessReading, app.screen.height, panel.bottom + BAR_GAP, touch.layout?.bar);
     comboHud.render(
       {
         links: combo.links,
@@ -980,6 +1062,7 @@ async function bootstrap(): Promise<void> {
       },
       app.screen.width,
       frameSeconds,
+      places ? { x: places.x, y: places.comboY } : undefined,
     );
     stats.climb = `${seedField.collected}${stream ? '' : `/${seedField.spots.length}`} ${formatTime(run.time)} ${run.unlocked().join(',') || '-'}${run.finished ? ' ✓' : ''}`;
     const sightSeeds = config.abilities.unlocks.airflowSight.seeds;
@@ -994,7 +1077,7 @@ async function bootstrap(): Promise<void> {
       ? `無盡 · 樹段 ${stream.chunks.map((c) => c.index).join(',')} · 雲海 ${stream.hasSwamp ? '—' : Math.round(stream.floor)} · 頂 ${Math.round(tree.height)} · 山嵐 ${tide.active ? `${Math.round(tide.altitude)}（${tide.speed.toFixed(1)} px/s）` : '關'}`
       : '經典';
     const speedNow = Math.hypot(player.body.vel.x, player.body.vel.y);
-    sound.updateWind(speedNow, weatherAltitude(altitudeOf(player.feetY)), player.state === 'gliding');
+    sound.updateWind(paused ? 0 : speedNow, weatherAltitude(altitudeOf(player.feetY)), player.state === 'gliding' && !paused);
     stats.biome = sample.blend > 0 ? `${sample.name} (${Math.round(sample.blend * 100)}%)` : sample.name;
     stats.weather = `${weather.mode} 霧${weather.mist.toFixed(1)} 雷${weather.storm.toFixed(1)} 雪${weather.snow.toFixed(1)} 抓${weather.grip.toFixed(2)}`;
 
@@ -1018,7 +1101,7 @@ async function bootstrap(): Promise<void> {
   });
 
   // Dev-only handle for automated browser checks (Playwright, Antigravity); not in production builds.
-  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), specials, combo, world: () => ({ tree, collision }), endless: () => ({ mode, stream, switchMode, tide, records, previousRecord }), treeStack, assets, app, regenerate, survival } });
+  if (import.meta.env.DEV) Object.assign(window, { __game: { player, camera, input, aim, config, wind, juice, events, biomes, weather, sound, run, airflow, climb: () => ({ seedField, summit, results }), specials, combo, world: () => ({ tree, collision }), endless: () => ({ mode, stream, switchMode, tide, records, previousRecord }), treeStack, assets, app, regenerate, survival, touch, viewZoom, isPaused: () => paused } });
 
   // Preview: stand on the branch closest to an altitude (or on the swamp), camera on it.
   function previewAt(altitude: number): void {
@@ -1059,11 +1142,14 @@ async function bootstrap(): Promise<void> {
   muteButton.className = 'cs-badge';
   function applyMuteStyle(): void {
     const mb = config.render.muteButton;
+    const at = touch.layout?.mute; // on a touch screen its corner is the stick's
+    const size = at ? at.r * 2 : mb.size;
     Object.assign(muteButton.style, {
-      left: `${mb.left}px`, bottom: `${mb.bottom}px`, width: `${mb.size}px`, height: `${mb.size}px`,
-      borderRadius: `${mb.radius}px`, borderWidth: `${mb.borderWidth}px`, opacity: String(mb.alpha),
+      left: `${at ? at.x - at.r : mb.left}px`, top: at ? `${at.y - at.r}px` : '', bottom: at ? 'auto' : `${mb.bottom}px`,
+      width: `${size}px`, height: `${size}px`,
+      borderRadius: at ? '50%' : `${mb.radius}px`, borderWidth: `${mb.borderWidth}px`, opacity: String(mb.alpha),
     });
-    const icon = Math.round(mb.size * mb.iconScale);
+    const icon = Math.round(size * mb.iconScale);
     muteButton.firstElementChild?.setAttribute('width', String(icon));
   }
   const refreshMute = () => {
@@ -1077,7 +1163,7 @@ async function bootstrap(): Promise<void> {
     sound.unlock();
     refreshMute();
   }
-  muteButton.addEventListener('click', toggleMute);
+  onTap(muteButton, toggleMute);
   window.addEventListener('keydown', (e) => {
     if (!results.visible || e.repeat) return;
     const t = e.target as HTMLElement | null;
@@ -1107,10 +1193,25 @@ async function bootstrap(): Promise<void> {
   refreshMute();
   document.body.appendChild(muteButton);
 
+  // A tablet may lose its mouse or its keyboard while playing.
+  const mostlyFingers = window.matchMedia('(pointer: coarse)');
+  const anyMouse = window.matchMedia('(any-pointer: fine)');
+  const applyTouch = () => {
+    const fingersOnly = navigator.maxTouchPoints > 0 && !anyMouse.matches;
+    touch.set(touchWanted(config.touch.mode, mostlyFingers.matches || fingersOnly));
+    touch.measure(); // the DevPanel may have changed any number
+  };
+  for (const device of [mostlyFingers, anyMouse]) device.addEventListener('change', applyTouch);
+  applyTouch();
+
   // Coming back to a hidden tab should not replay or drop a burst of steps.
   document.addEventListener('visibilitychange', () => {
-    if (document.hidden) saveRun(); // the tab may never come back
-    else loop.reset();
+    if (document.hidden) {
+      saveRun(); // the tab may never come back
+      if (touch.on && run.started && !run.finished) setPaused(true); // a call, or another app: both thumbs are gone
+    } else {
+      loop.reset();
+    }
   });
 }
 
